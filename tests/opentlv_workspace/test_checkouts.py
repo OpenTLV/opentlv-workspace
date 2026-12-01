@@ -155,7 +155,8 @@ class InspectCheckoutTest(unittest.TestCase):
         status = self.inspect()
         # A temporary directory is normally outside any checkout; if it is
         # inside one, the path is reported as nested instead.
-        self.assertConflict(status, "Git checkout", "move it aside")
+        problem = self.assertConflict(status, "Git checkout", "move it aside")
+        self.assertNotIn("fatal", problem)
         self.assertEqual(snapshot(self.parent), before)
 
     def test_directory_inside_another_checkout(self) -> None:
@@ -261,6 +262,27 @@ class InspectCheckoutTest(unittest.TestCase):
             check=True,
         )
         self.assertConflict(self.inspect(), "alias of", str(real))
+
+    def test_git_error_output_is_not_shown(self) -> None:
+        secret = "fatal: https://user:secret@example.com/x from GIT_CONFIG"
+        work_tree = subprocess.CompletedProcess([], 0, "false\nfalse\ntrue\n\n", "")
+        remotes = subprocess.CompletedProcess([], 0, "origin\n", "")
+        failed = subprocess.CompletedProcess([], 128, "", secret)
+        cases = {
+            "rev-parse": ([failed], "git rev-parse failed with exit status 128"),
+            "remote": ([work_tree, failed], "git remote failed with exit status 128"),
+            "remote get-url": (
+                [work_tree, remotes, failed],
+                "git remote get-url failed with exit status 128",
+            ),
+        }
+        self.target().path.mkdir()
+        for command, (results, expected) in cases.items():
+            with self.subTest(command=command):
+                with mock.patch.object(checkouts, "query_git", side_effect=results):
+                    problem = self.assertConflict(self.inspect(), expected)
+                self.assertNotIn("secret", problem)
+                self.assertNotIn("fatal", problem)
 
     def test_git_that_cannot_run(self) -> None:
         make_checkout(self.target().path, origin=HTTPS_URL)

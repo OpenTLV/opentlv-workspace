@@ -166,7 +166,9 @@ Git environment variables that select another repository, such as
 checks out, or otherwise changes an existing path, and it needs no network
 access. A conflict message names the entry and the path, states the rule
 that failed, and suggests a fix that does not delete data, such as moving
-the path aside or adding the missing remote.
+the path aside or adding the missing remote. It never repeats the error
+output of Git, which can contain values from local configuration; a failed
+Git command is reported by its name and exit status only.
 
 ## Ordering
 

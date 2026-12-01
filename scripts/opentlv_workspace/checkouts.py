@@ -11,6 +11,10 @@ Inspection is read-only. It reads directory entries and runs only
 ``git rev-parse``, ``git remote``, and ``git remote get-url``, which neither
 contact a remote nor change a repository, so an existing checkout keeps its
 branch, index, work tree, and uncommitted changes.
+
+Diagnostics never repeat the error output of Git, which can contain values
+from local configuration, such as remote URLs with credentials. A failed
+command is reported by its name and exit status only.
 """
 
 from __future__ import annotations
@@ -23,7 +27,7 @@ from pathlib import Path
 
 from opentlv_workspace.bootstrap import Plan, Target
 from opentlv_workspace.diagnostics import Diagnostic
-from opentlv_workspace.git import GitError, first_line, query_git
+from opentlv_workspace.git import GitError, query_git
 from opentlv_workspace.remotes import RemoteError, parse_remote, redact_remote
 
 ORIGIN = "origin"
@@ -144,10 +148,10 @@ def _root_problem(path: Path, git: Path) -> str | None:
         "--show-cdup",
     )
     if result.returncode != 0:
-        detail = first_line(result.stderr) or (
-            f"git rev-parse failed with exit status {result.returncode}"
+        return (
+            f"is not a Git checkout (git rev-parse failed with exit status "
+            f"{result.returncode}); {_MOVE_ASIDE}"
         )
-        return f"is not a Git checkout ({detail}); {_MOVE_ASIDE}"
     lines = result.stdout.splitlines()
     flags = lines[:3]
     if len(flags) != 3 or any(flag not in ("true", "false") for flag in flags):
@@ -171,8 +175,10 @@ def _origin_problem(target: Target, git: Path) -> str | None:
     path = target.path
     listed = query_git(git, path, "remote")
     if listed.returncode != 0:
-        detail = first_line(listed.stderr) or f"exit status {listed.returncode}"
-        return f"cannot list the Git remotes ({detail})"
+        return (
+            f"cannot list the Git remotes: git remote failed with exit status "
+            f"{listed.returncode}"
+        )
     if ORIGIN not in listed.stdout.splitlines():
         return (
             f"is a Git checkout without the remote {ORIGIN!r}; add it with "
@@ -180,8 +186,7 @@ def _origin_problem(target: Target, git: Path) -> str | None:
             f"holds {target.repository.identity}"
         )
     # get-url applies url.<base>.insteadOf rewrites, so the URL is the one
-    # that Git would use. Its error output is not shown, because it could
-    # repeat the configured URL.
+    # that Git would use.
     url = query_git(git, path, "remote", "get-url", ORIGIN)
     if url.returncode != 0:
         return (
