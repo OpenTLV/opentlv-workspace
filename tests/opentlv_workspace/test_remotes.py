@@ -8,6 +8,7 @@ import unittest
 from opentlv_workspace.inventory import Repository
 from opentlv_workspace.remotes import (
     DEFAULT_TRANSPORT,
+    REDACTED_REMOTE,
     RemoteError,
     RemoteIdentity,
     Transport,
@@ -176,8 +177,17 @@ class RedactRemoteTest(unittest.TestCase):
             f"ssh://git:{SECRET}@github.com/OpenTLV/opentlv.git": (
                 "ssh://***@github.com/OpenTLV/opentlv.git"
             ),
-            f"git:{SECRET}@github.com:OpenTLV/opentlv.git": (
+            f"ssh://{SECRET}!@github.com/OpenTLV/opentlv.git": (
+                "ssh://***@github.com/OpenTLV/opentlv.git"
+            ),
+            f"git+x{SECRET}@github.com:OpenTLV/opentlv.git": (
                 "***@github.com:OpenTLV/opentlv.git"
+            ),
+            f"{SECRET}@github.com:OpenTLV/opentlv.git": (
+                "***@github.com:OpenTLV/opentlv.git"
+            ),
+            f"ssh://{SECRET}@github.com/OpenTLV/opentlv.git": (
+                "ssh://***@github.com/OpenTLV/opentlv.git"
             ),
             f"https://github.com/OpenTLV/opentlv.git?token={SECRET}": (
                 "https://github.com/OpenTLV/opentlv.git?***"
@@ -185,20 +195,66 @@ class RedactRemoteTest(unittest.TestCase):
             f"https://github.com/OpenTLV/opentlv.git#{SECRET}": (
                 "https://github.com/OpenTLV/opentlv.git#***"
             ),
+            f"git@github.com:OpenTLV/opentlv.git?token={SECRET}": (
+                "git@github.com:OpenTLV/opentlv.git?***"
+            ),
         }
         for remote, expected in cases.items():
             with self.subTest(remote=remote):
                 self.assertEqual(redact_remote(remote), expected)
 
+    def test_unrecognized_remotes_are_redacted_whole(self) -> None:
+        for remote in (
+            "",
+            SECRET,
+            f"invalid://{SECRET}@host/repo",
+            f"http://user:{SECRET}@github.com/OpenTLV/opentlv.git",
+            f"file:///srv/git/{SECRET}/opentlv.git",
+            f"git://{SECRET}@github.com/OpenTLV/opentlv.git",
+            f"git:{SECRET}@github.com:OpenTLV/opentlv.git",
+            f"user:{SECRET}@github.com:OpenTLV/opentlv.git",
+            f"https:/user:{SECRET}@github.com/OpenTLV/opentlv.git",
+            f"github.com/OpenTLV/opentlv?access_token={SECRET}",
+            f"/srv/git/opentlv.git?token={SECRET}",
+            f"C:/repos/opentlv.git?token={SECRET}",
+            f"C:{SECRET}@host/repo",
+            f"\\\\server\\share\\{SECRET}",
+            f"https://github.com/OpenTLV/opentlv.git\n{SECRET}",
+            f"https://github.com/OpenTLV/opentlv.git {SECRET}",
+            f"https://github.com/OpenTLV/{SECRET}\x1b[0m",
+            f"{SECRET} git@github.com:OpenTLV/opentlv.git",
+        ):
+            with self.subTest(remote=remote):
+                self.assertEqual(redact_remote(remote), REDACTED_REMOTE)
+
+    def test_never_reveals_credentials(self) -> None:
+        # The secret is in the position of user information in every case.
+        remotes = [
+            f"{prefix}{SECRET}{suffix}"
+            for prefix in ("", "https://", "https://u:", "ssh://git:", "git:", "x://")
+            for suffix in ("@", "@github.com/o/n", "@github.com:o/n", "@h:o/n?q")
+        ]
+        for remote in remotes:
+            with self.subTest(remote=remote):
+                self.assertNotIn(SECRET, redact_remote(remote))
+
     def test_keeps_remotes_without_credentials(self) -> None:
         for remote in (
             "https://github.com/OpenTLV/opentlv.git",
+            "HTTPS://GitHub.com:443/OpenTLV/opentlv/",
             "ssh://git@github.com/OpenTLV/opentlv.git",
+            "ssh://github.com:22/OpenTLV/opentlv.git",
             "git@github.com:OpenTLV/opentlv.git",
-            "/srv/git/OpenTLV/opentlv.git",
+            "github.com:OpenTLV/opentlv.git",
         ):
             with self.subTest(remote=remote):
                 self.assertEqual(redact_remote(remote), remote)
+
+    def test_ignores_surrounding_white_space(self) -> None:
+        self.assertEqual(
+            redact_remote("  git@github.com:OpenTLV/opentlv.git\n"),
+            "git@github.com:OpenTLV/opentlv.git",
+        )
 
 
 if __name__ == "__main__":

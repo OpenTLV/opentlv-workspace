@@ -36,6 +36,7 @@ class Transport(StrEnum):
 DEFAULT_TRANSPORT = Transport.HTTPS
 
 DEFAULT_PORTS = {Transport.HTTPS: 443, Transport.SSH: 22}
+REDACTED_REMOTE = "<redacted remote>"
 SUPPORTED_FORMS = (
     "https://<host>/<owner>/<name>.git, ssh://git@<host>/<owner>/<name>.git, "
     "or git@<host>:<owner>/<name>.git"
@@ -50,6 +51,7 @@ _URL = re.compile(
 # before any slash.
 _SCP = re.compile(r"(?:(?P<user>[^@/:]*)@)?(?P<host>[^@/:]*):(?P<path>.*)", re.DOTALL)
 _SSH_USER = re.compile(r"[A-Za-z0-9._-]+")
+_SSH_DEFAULT_USER = "git"
 _PORT = re.compile(r"[0-9]+")
 _DRIVE_LETTER = re.compile(r"[A-Za-z]")
 _GIT_SUFFIX = ".git"
@@ -119,25 +121,56 @@ def parse_remote(remote: str) -> RemoteIdentity:
 
 
 def redact_remote(remote: str) -> str:
-    """Return ``remote`` with possible credentials replaced by ``***``.
+    """Return ``remote`` in a form that is safe to show in a diagnostic.
 
-    HTTPS user information is always replaced, because a token is often
-    written as the user name. An SSH user name is kept unless it carries a
-    password. A query or fragment is replaced as well.
+    Only HTTPS and SSH URLs and SCP-style SSH remotes are shown. User
+    information is replaced with ``***``, because a token can be written as
+    the user name; only the conventional SSH user ``git`` is kept. A query
+    or fragment is replaced as well. Any other remote,
+    including one with white space or control characters, is replaced by
+    :data:`REDACTED_REMOTE` as a whole, so an unrecognized form never
+    reveals credentials.
     """
     text = remote.strip()
+    if not text.isprintable() or any(char.isspace() for char in text):
+        return REDACTED_REMOTE
     url = _URL.fullmatch(text)
     if url is not None:
+        scheme = url["scheme"].lower()
+        if scheme not in (Transport.HTTPS, Transport.SSH):
+            return REDACTED_REMOTE
         authority = url["authority"]
         userinfo, at, host = authority.rpartition("@")
-        if at and (url["scheme"].lower() != Transport.SSH or ":" in userinfo):
+        if at and (scheme != Transport.SSH or userinfo != _SSH_DEFAULT_USER):
             authority = f"***@{host}"
-        rest = f"{url['rest'][0]}***" if url["rest"] else ""
-        return f"{url['scheme']}://{authority}{url['path']}{rest}"
-    userinfo, at, rest = text.rpartition("@")
-    if at and not _SSH_USER.fullmatch(userinfo):
-        return f"***@{rest}"
-    return text
+        return f"{url['scheme']}://{authority}{url['path']}{_redact_rest(url['rest'])}"
+    if "://" in text:
+        return REDACTED_REMOTE
+    scp = _SCP.fullmatch(text)
+    if (
+        scp is None
+        or _DRIVE_LETTER.fullmatch(scp["host"])
+        or any(char in scp["path"] for char in "@:")
+    ):
+        # A password in "user:password@host:path" would end up in the path.
+        return REDACTED_REMOTE
+    user = scp["user"]
+    prefix = ""
+    if user is not None:
+        prefix = f"{user}@" if user == _SSH_DEFAULT_USER else "***@"
+    path, rest = _split_rest(scp["path"])
+    return f"{prefix}{scp['host']}:{path}{_redact_rest(rest)}"
+
+
+def _split_rest(path: str) -> tuple[str, str]:
+    for index, char in enumerate(path):
+        if char in "?#":
+            return path[:index], path[index:]
+    return path, ""
+
+
+def _redact_rest(rest: str | None) -> str:
+    return f"{rest[0]}***" if rest else ""
 
 
 def _parse_url(url: re.Match[str]) -> RemoteIdentity:

@@ -97,9 +97,11 @@ A remote reduces to an identity as follows:
 Any other remote is rejected, including local paths, `file://`, `http://`,
 and `git://` URLs, other ports, extra path segments, a query, or a
 fragment. Remote URLs can contain credentials, so error messages never
-repeat the remote. A tool that shows a remote in a diagnostic replaces
-HTTPS user information, an SSH password, a query, and a fragment with
-`***`.
+repeat the remote. A tool that shows a remote in a diagnostic shows only
+the three supported forms, with user information other than the SSH user
+`git`, a query, and a fragment replaced by `***`. It replaces any other
+remote, including one with white space or control characters, with
+`<redacted remote>`.
 
 No entry may identify the host repository,
 `github.com/OpenTLV/opentlv-workspace`.
