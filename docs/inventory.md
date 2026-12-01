@@ -126,6 +126,50 @@ Windows:
   an entry whose directory matches the actual host directory,
   case-insensitively.
 
+## Existing checkouts
+
+Before it changes anything, `scripts/bootstrap.py` classifies the path of
+each entry, `<parent>/<directory>`, as one of these states:
+
+| State | Meaning | Bootstrap |
+| --- | --- | --- |
+| Missing | Nothing exists at the path. | May clone the repository there. |
+| Existing | The path is a checkout of the entry. | Leaves it unchanged. |
+| Conflict | Anything else exists at the path. | Reports it and leaves it unchanged. |
+
+A path is an existing checkout only if all of these hold:
+
+- The directory name matches `directory` exactly, including case. On a
+  case-insensitive file system, a directory whose name differs only in case
+  is a conflict, because the editor workspace and other systems would not
+  find it.
+- The path is a real directory, not a file, a symbolic link, a Windows
+  junction, or another alias that resolves elsewhere.
+- The directory is the root of a Git work tree. A bare repository, a Git
+  directory, a directory that is not in a Git repository, and a directory
+  inside another checkout are conflicts. A linked work tree, whose `.git`
+  is a file, is accepted.
+- The repository has a remote named `origin`, and its URL reduces to the
+  identity of the entry, as described in
+  [repository identity](#repository-identity). The URL is read after Git
+  applies `url.<base>.insteadOf` rewrites. The transport does not matter, so
+  an SSH checkout is valid when bootstrap uses HTTPS.
+
+Uncommitted changes, untracked files, the current branch, and the state of
+other remotes do not affect the result. A dirty checkout of the right
+repository is valid.
+
+The inspection is read-only. It lists the parent directory and runs only
+`git rev-parse`, `git remote`, and `git remote get-url origin`, with the
+Git environment variables that select another repository, such as
+`GIT_DIR` and `GIT_WORK_TREE`, removed. It never fetches, pulls, resets,
+checks out, or otherwise changes an existing path, and it needs no network
+access. A conflict message names the entry and the path, states the rule
+that failed, and suggests a fix that does not delete data, such as moving
+the path aside or adding the missing remote. It never repeats the error
+output of Git, which can contain values from local configuration; a failed
+Git command is reported by its name and exit status only.
+
 ## Ordering
 
 Entries are sorted in ascending order by `host`, then `owner`, then `name`,

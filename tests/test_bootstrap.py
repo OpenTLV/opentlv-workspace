@@ -17,19 +17,28 @@ from tests.support import (
     REPOSITORY_ROOT,
     SYSTEM_GIT,
     copy_scripts,
+    hermetic_git_environment,
+    make_checkout,
     make_host,
+    snapshot,
     tree,
+    write_text,
 )
 
 SCRIPT = REPOSITORY_ROOT / "scripts" / "bootstrap.py"
 
 
 def run(
-    *args: str, cwd: Path, path: str | None = None
+    *args: str,
+    cwd: Path,
+    path: str | None = None,
+    extra_env: Mapping[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    env: Mapping[str, str] | None = None
-    if path is not None:
-        env = {**os.environ, "PATH": path}
+    env: dict[str, str] | None = None
+    if path is not None or extra_env:
+        env = {**os.environ, **(extra_env or {})}
+        if path is not None:
+            env["PATH"] = path
     # -B keeps Python from writing bytecode caches, so the file tree before
     # and after a run shows only changes that the script itself makes.
     return subprocess.run(
@@ -84,10 +93,13 @@ class BootstrapScriptTest(unittest.TestCase):
                 "  github.com/OpenTLV/.github",
                 f"    checkout: {nested / '.github'}",
                 "    remote:   git@github.com:OpenTLV/.github.git",
+                "    status:   missing",
                 "  github.com/OpenTLV/opentlv",
                 f"    checkout: {nested / 'opentlv'}",
                 "    remote:   git@github.com:OpenTLV/opentlv.git",
-                "Resolved 2 managed repositories; no files were changed.",
+                "    status:   missing",
+                "Resolved 2 managed repositories: 0 existing, 2 missing, "
+                "0 conflicting; no files were changed.",
             ],
         )
         self.assertUnchanged(before)
@@ -96,11 +108,61 @@ class BootstrapScriptTest(unittest.TestCase):
     def test_repository_checkout_with_default_transport(self) -> None:
         assert SYSTEM_GIT is not None
         result = run(str(SCRIPT), "--git", str(SYSTEM_GIT), cwd=self.parent)
-        self.assertEqual(result.returncode, 0, result.stderr)
+        # The siblings of this checkout belong to the contributor, so they
+        # may be missing, valid, or conflicting; the plan is printed anyway.
+        self.assertIn(result.returncode, (0, 1), result.stderr)
         self.assertIn("Transport: https\n", result.stdout)
         self.assertIn(
             "    remote:   https://github.com/OpenTLV/opentlv.git\n", result.stdout
         )
+
+    @unittest.skipIf(SYSTEM_GIT is None, "Git is not installed")
+    def test_existing_checkouts_and_conflicts(self) -> None:
+        assert SYSTEM_GIT is not None
+        root = make_host(self.parent / "work")
+        work = root.parent
+        dirty = make_checkout(
+            work / ".github", origin="git@github.com:OpenTLV/.github.git"
+        )
+        write_text(dirty / "README.md", "uncommitted change\n")
+        make_checkout(work / "opentlv", origin="https://github.com/OpenTLV/other.git")
+        environment = hermetic_git_environment(self.parent)
+        before = snapshot(self.parent)
+
+        result = run(
+            str(SCRIPT),
+            "--root",
+            str(root),
+            "--git",
+            str(SYSTEM_GIT),
+            cwd=self.parent,
+            extra_env=environment,
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        stdout = result.stdout.splitlines()
+        self.assertEqual(
+            [line for line in stdout if line.startswith("    status:")],
+            [
+                "    status:   existing checkout, left unchanged",
+                "    status:   conflict",
+            ],
+        )
+        self.assertEqual(
+            stdout[-1],
+            "Resolved 2 managed repositories: 1 existing, 0 missing, "
+            "1 conflicting; no files were changed.",
+        )
+        self.assertEqual(
+            result.stderr.splitlines(),
+            [
+                f"error: github.com/OpenTLV/opentlv: {work / 'opentlv'}: has the "
+                "remote 'origin' https://github.com/OpenTLV/other.git, which "
+                "identifies github.com/OpenTLV/other, not github.com/OpenTLV/opentlv; "
+                "move it aside so that bootstrap can clone the repository here",
+                "1 conflicting checkout(s) found; no files were changed.",
+            ],
+        )
+        self.assertEqual(snapshot(self.parent), before)
 
     def test_missing_git_fails_without_changes(self) -> None:
         root = make_host(self.parent)

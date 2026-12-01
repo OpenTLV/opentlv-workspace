@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 VERSION_TIMEOUT_SECONDS = 30
+QUERY_TIMEOUT_SECONDS = 30
 INSTALL_HINT = (
     "install Git from https://git-scm.com/ and add it to PATH, "
     "or pass its location with --git"
@@ -26,6 +27,25 @@ INSTALL_HINT = (
 
 # Some builds append a description, as in "git version 2.39.3 (Apple Git-145)".
 _VERSION = re.compile(r"git version (\d+\.\d+\S*)(?: .*)?")
+
+# Environment variables that make Git use a repository, work tree, or object
+# store other than the one found from the directory passed with -C, or that
+# change how far Git searches for it. They are removed for queries, so the
+# answer describes the directory itself.
+REPOSITORY_ENVIRONMENT = frozenset(
+    {
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_CEILING_DIRECTORIES",
+        "GIT_COMMON_DIR",
+        "GIT_DIR",
+        "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+        "GIT_INDEX_FILE",
+        "GIT_NAMESPACE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_PREFIX",
+        "GIT_WORK_TREE",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -96,7 +116,7 @@ def git_version(executable: Path) -> str:
     except OSError as error:
         raise GitError(f"cannot run {executable}: {error.strerror or error}") from None
     if completed.returncode != 0:
-        detail = _first_line(completed.stderr) or _first_line(completed.stdout)
+        detail = first_line(completed.stderr) or first_line(completed.stdout)
         suffix = f": {detail}" if detail else ""
         raise GitError(
             f"{executable} --version failed with exit status "
@@ -104,11 +124,48 @@ def git_version(executable: Path) -> str:
         )
     version = parse_version(completed.stdout)
     if version is None:
-        output = _first_line(completed.stdout) or "no output"
+        output = first_line(completed.stdout) or "no output"
         raise GitError(
             f"{executable} does not look like Git; --version printed {output!r}"
         )
     return version
+
+
+def query_git(
+    executable: Path, directory: Path, *args: str
+) -> subprocess.CompletedProcess[str]:
+    """Run a read-only Git command in ``directory`` and return the result.
+
+    The command runs as ``git -C <directory> <args>`` from an argument
+    vector, without a shell, with no input, and with the variables in
+    :data:`REPOSITORY_ENVIRONMENT` removed. A non-zero exit status is
+    returned, not raised. :class:`GitError` is raised only if Git cannot be
+    started or does not finish within :data:`QUERY_TIMEOUT_SECONDS`.
+    """
+    command = [str(executable), "-C", str(directory), *args]
+    environment = {
+        key: value
+        for key, value in os.environ.items()
+        if key.upper() not in REPOSITORY_ENVIRONMENT
+    }
+    try:
+        return subprocess.run(
+            command,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            env=environment,
+            timeout=QUERY_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise GitError(
+            f"git {args[0] if args else ''} did not finish within "
+            f"{QUERY_TIMEOUT_SECONDS} seconds"
+        ) from None
+    except OSError as error:
+        raise GitError(f"cannot run {executable}: {error.strerror or error}") from None
 
 
 def parse_version(output: str) -> str | None:
@@ -117,7 +174,7 @@ def parse_version(output: str) -> str | None:
     Platform suffixes are kept, as in ``2.47.1.windows.1``, and a trailing
     description is dropped.
     """
-    match = _VERSION.fullmatch(_first_line(output))
+    match = _VERSION.fullmatch(first_line(output))
     return None if match is None else match.group(1)
 
 
@@ -133,6 +190,7 @@ def _check_explicit(path: Path) -> Path:
     return path
 
 
-def _first_line(text: str) -> str:
+def first_line(text: str) -> str:
+    """Return the first line of ``text`` without surrounding white space."""
     lines = text.strip().splitlines()
     return lines[0].strip() if lines else ""
