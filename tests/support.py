@@ -6,10 +6,16 @@
 from __future__ import annotations
 
 import json
+import shutil
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
+
+# The installed Git, for tests that need a real executable. Tests that use it
+# are skipped when Git is not installed.
+_WHICH_GIT = shutil.which("git")
+SYSTEM_GIT = Path(_WHICH_GIT).absolute() if _WHICH_GIT else None
 
 VALID_ENTRIES: tuple[Mapping[str, str], ...] = (
     {
@@ -60,6 +66,30 @@ def workspace_text(entries: Iterable[Mapping[str, str]]) -> str:
 def write_text(path: Path, text: str) -> None:
     """Write UTF-8 text with LF line endings on every platform."""
     path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def make_executable(path: Path) -> Path:
+    """Create an empty file at ``path`` that the owner may execute."""
+    path.write_bytes(b"")
+    path.chmod(0o755)
+    return path
+
+
+def tree(directory: Path) -> list[str]:
+    """List every path under ``directory``, relative and sorted."""
+    return sorted(
+        item.relative_to(directory).as_posix() for item in directory.rglob("*")
+    )
+
+
+def copy_scripts(root: Path) -> Path:
+    """Copy the workspace scripts into the host checkout ``root``."""
+    shutil.copytree(
+        REPOSITORY_ROOT / "scripts",
+        root / "scripts",
+        ignore=shutil.ignore_patterns("__pycache__"),
+    )
+    return root / "scripts"
 
 
 def make_host(

@@ -1,0 +1,171 @@
+# SPDX-FileCopyrightText: 2026 Marek Cingel
+# SPDX-License-Identifier: MIT
+
+"""Run scripts/bootstrap.py as a contributor would."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from collections.abc import Mapping
+from pathlib import Path
+
+from tests.support import (
+    REPOSITORY_ROOT,
+    SYSTEM_GIT,
+    copy_scripts,
+    make_host,
+    tree,
+)
+
+SCRIPT = REPOSITORY_ROOT / "scripts" / "bootstrap.py"
+
+
+def run(
+    *args: str, cwd: Path, path: str | None = None
+) -> subprocess.CompletedProcess[str]:
+    env: Mapping[str, str] | None = None
+    if path is not None:
+        env = {**os.environ, "PATH": path}
+    # -B keeps Python from writing bytecode caches, so the file tree before
+    # and after a run shows only changes that the script itself makes.
+    return subprocess.run(
+        [sys.executable, "-B", *args],
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        encoding="utf-8",
+        check=False,
+    )
+
+
+class BootstrapScriptTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.parent = Path(self._tmp.name).resolve()
+
+    def assertUnchanged(self, before: list[str]) -> None:
+        self.assertEqual(tree(self.parent), before)
+
+    @unittest.skipIf(SYSTEM_GIT is None, "Git is not installed")
+    def test_relocated_host_from_another_directory(self) -> None:
+        # A copy of the scripts in a host under another name resolves the
+        # siblings of that copy, wherever the command runs from.
+        assert SYSTEM_GIT is not None
+        root = make_host(self.parent / "nested", name="relocated-host")
+        script = copy_scripts(root) / "bootstrap.py"
+        elsewhere = self.parent / "elsewhere"
+        elsewhere.mkdir()
+        before = tree(self.parent)
+
+        result = run(
+            str(script),
+            "--transport",
+            "ssh",
+            cwd=elsewhere,
+            path=str(SYSTEM_GIT.parent),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        nested = self.parent / "nested"
+        lines = result.stdout.splitlines()
+        self.assertEqual(lines[0], f"Host checkout: {root}")
+        self.assertEqual(lines[1], f"Parent directory: {nested}")
+        self.assertTrue(lines[2].startswith(f"Git: {SYSTEM_GIT.parent}"), lines[2])
+        self.assertEqual(
+            lines[3:],
+            [
+                "Transport: ssh",
+                "Managed repositories:",
+                "  github.com/OpenTLV/.github",
+                f"    checkout: {nested / '.github'}",
+                "    remote:   git@github.com:OpenTLV/.github.git",
+                "  github.com/OpenTLV/opentlv",
+                f"    checkout: {nested / 'opentlv'}",
+                "    remote:   git@github.com:OpenTLV/opentlv.git",
+                "Resolved 2 managed repositories; no files were changed.",
+            ],
+        )
+        self.assertUnchanged(before)
+
+    @unittest.skipIf(SYSTEM_GIT is None, "Git is not installed")
+    def test_repository_checkout_with_default_transport(self) -> None:
+        assert SYSTEM_GIT is not None
+        result = run(str(SCRIPT), "--git", str(SYSTEM_GIT), cwd=self.parent)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Transport: https\n", result.stdout)
+        self.assertIn(
+            "    remote:   https://github.com/OpenTLV/opentlv.git\n", result.stdout
+        )
+
+    def test_missing_git_fails_without_changes(self) -> None:
+        root = make_host(self.parent)
+        empty = self.parent / "empty"
+        empty.mkdir()
+        before = tree(self.parent)
+        result = run(str(SCRIPT), "--root", str(root), cwd=self.parent, path=str(empty))
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        lines = result.stderr.splitlines()
+        self.assertEqual(len(lines), 2, lines)
+        self.assertTrue(lines[0].startswith("error: git: "), lines[0])
+        self.assertIn("not found in the absolute PATH directories", lines[0])
+        self.assertIn("pass its location with --git", lines[0])
+        self.assertEqual(lines[1], "1 problem(s) found; no files were changed.")
+        self.assertUnchanged(before)
+
+    def test_explicit_git_that_is_not_git(self) -> None:
+        root = make_host(self.parent)
+        before = tree(self.parent)
+        result = run(
+            str(SCRIPT), "--root", str(root), "--git", sys.executable, cwd=self.parent
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("does not look like Git", result.stderr)
+        self.assertUnchanged(before)
+
+    def test_invalid_inventory_and_missing_git_are_reported_together(self) -> None:
+        root = make_host(self.parent, inventory="version = 1\n")
+        before = tree(self.parent)
+        result = run(
+            str(SCRIPT),
+            "--root",
+            str(root),
+            "--git",
+            str(self.parent / "missing"),
+            cwd=self.parent,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(
+            result.stderr.splitlines()[0],
+            "error: repositories.toml: missing required key 'repositories'",
+        )
+        self.assertIn("error: git: --git ", result.stderr)
+        self.assertIn("2 problem(s) found; no files were changed.", result.stderr)
+        self.assertUnchanged(before)
+
+    def test_invalid_arguments_fail_without_changes(self) -> None:
+        root = make_host(self.parent)
+        cases = {
+            ("--transport", "ftp"): "invalid choice: 'ftp'",
+            ("--transport",): "expected one argument",
+            ("--root", str(self.parent / "missing")): "is not a directory",
+            ("--unknown",): "unrecognized arguments: --unknown",
+            ("extra",): "unrecognized arguments: extra",
+        }
+        before = tree(self.parent)
+        for args, fragment in cases.items():
+            with self.subTest(args=args):
+                result = run(str(SCRIPT), "--root", str(root), *args, cwd=self.parent)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, "")
+                self.assertIn(fragment, result.stderr)
+        self.assertUnchanged(before)
+
+
+if __name__ == "__main__":
+    unittest.main()

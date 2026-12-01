@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added `scripts/bootstrap.py`, a standard-library entry point that reads the validated inventory, resolves the host checkout and managed sibling directories independently of the working directory, locates Git in an explicit path or the absolute `PATH` directories, derives HTTPS or SSH remote URLs, and reports argument, inventory, and Git problems with actionable messages before changing any files, with offline `unittest` regression tests. (#30)
 - Documented the sibling checkout layout, ownership of the inventory, the editor workspace, and managed checkouts, how to clone the managed repositories and open `opentlv.code-workspace`, and an inventory change procedure that updates the editor roots and validates them with `scripts/check_inventory.py`. (#25)
 - Added `scripts/check_inventory.py`, a standard-library check that validates `repositories.toml` against the documented inventory rules and verifies that `opentlv.code-workspace` lists exactly the roots the inventory requires, with actionable diagnostics, offline `unittest` regression tests, and pre-commit hooks for both. (#24)
 - Added `opentlv.code-workspace`, a portable multi-root VS Code workspace with the host and the managed sibling repositories OpenTLV/opentlv and OpenTLV/.github as roots. The roots use relative paths derived from the inventory, and the file contains no settings or machine-specific configuration. (#23)
