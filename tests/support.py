@@ -6,7 +6,9 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import subprocess
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
@@ -80,6 +82,86 @@ def tree(directory: Path) -> list[str]:
     return sorted(
         item.relative_to(directory).as_posix() for item in directory.rglob("*")
     )
+
+
+def snapshot(directory: Path) -> dict[str, bytes | None]:
+    """Map every path under ``directory`` to its file content.
+
+    Directories map to ``None``. Symbolic links are not followed, so a
+    snapshot taken before and after a run shows any file that was created,
+    removed, or changed, including inside ``.git``.
+    """
+    result: dict[str, bytes | None] = {}
+    for root, directories, files in os.walk(directory):
+        for name in directories:
+            result[Path(root, name).relative_to(directory).as_posix()] = None
+        for name in files:
+            path = Path(root, name)
+            key = path.relative_to(directory).as_posix()
+            result[key] = None if path.is_symlink() else path.read_bytes()
+    return result
+
+
+def hermetic_git_environment(directory: Path) -> dict[str, str]:
+    """Return variables that keep Git from reading user and system config.
+
+    ``directory`` receives an empty global configuration file. Use the
+    result with ``mock.patch.dict(os.environ, ...)``, so that fixture
+    commands and the code under test see the same configuration.
+    """
+    config = directory / "gitconfig"
+    config.write_bytes(b"")
+    return {
+        "GIT_CONFIG_GLOBAL": str(config),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_TERMINAL_PROMPT": "0",
+    }
+
+
+def run_git(*args: str, cwd: Path) -> str:
+    """Run the installed Git in ``cwd`` and return its standard output."""
+    assert SYSTEM_GIT is not None, "Git is not installed"
+    completed = subprocess.run(
+        [str(SYSTEM_GIT), *args],
+        cwd=cwd,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        encoding="utf-8",
+        check=False,
+    )
+    if completed.returncode != 0:
+        raise AssertionError(f"git {' '.join(args)} failed: {completed.stderr}")
+    return completed.stdout
+
+
+def make_checkout(
+    path: Path, *, origin: str | None = None, commit: bool = True
+) -> Path:
+    """Create a local Git checkout at ``path``, without network access.
+
+    With ``commit``, the checkout has one commit on ``main`` that tracks
+    ``README.md``. With ``origin``, the remote ``origin`` is set to that URL.
+    """
+    path.mkdir(parents=True, exist_ok=True)
+    run_git("init", "--quiet", "--initial-branch=main", cwd=path)
+    if commit:
+        write_text(path / "README.md", "fixture\n")
+        run_git("add", "README.md", cwd=path)
+        run_git(
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "--quiet",
+            "--message=Add fixture",
+            cwd=path,
+        )
+    if origin is not None:
+        run_git("remote", "add", "origin", origin, cwd=path)
+    return path
 
 
 def copy_scripts(root: Path) -> Path:

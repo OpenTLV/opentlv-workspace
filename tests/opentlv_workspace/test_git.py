@@ -19,6 +19,7 @@ from opentlv_workspace.git import (
     find_git,
     git_version,
     parse_version,
+    query_git,
 )
 from tests.support import SYSTEM_GIT, make_executable
 
@@ -167,6 +168,51 @@ class GitVersionTest(unittest.TestCase):
         git = discover_git(search_path=str(SYSTEM_GIT.parent))
         self.assertEqual(git.executable, SYSTEM_GIT)
         self.assertRegex(git.version, r"^\d+\.\d+")
+
+
+class QueryGitTest(unittest.TestCase):
+    def test_runs_in_directory_without_repository_variables(self) -> None:
+        completed = subprocess.CompletedProcess([], 0, stdout="out", stderr="")
+        variables = {
+            "GIT_DIR": "elsewhere/.git",
+            "GIT_WORK_TREE": "elsewhere",
+            "GIT_CEILING_DIRECTORIES": "elsewhere",
+            "GIT_TERMINAL_PROMPT": "0",
+        }
+        with mock.patch.dict(os.environ, variables):
+            with mock.patch("subprocess.run", return_value=completed) as run:
+                result = query_git(Path("git"), Path("repo"), "remote")
+        self.assertIs(result, completed)
+        self.assertEqual(run.call_args.args[0], ["git", "-C", "repo", "remote"])
+        kwargs = run.call_args.kwargs
+        self.assertIs(kwargs["stdin"], subprocess.DEVNULL)
+        self.assertFalse(kwargs.get("shell", False))
+        self.assertNotIn("GIT_DIR", kwargs["env"])
+        self.assertNotIn("GIT_WORK_TREE", kwargs["env"])
+        self.assertNotIn("GIT_CEILING_DIRECTORIES", kwargs["env"])
+        self.assertEqual(kwargs["env"]["GIT_TERMINAL_PROMPT"], "0")
+
+    def test_failure_exit_status_is_returned(self) -> None:
+        completed = subprocess.CompletedProcess([], 128, stdout="", stderr="fatal")
+        with mock.patch("subprocess.run", return_value=completed):
+            result = query_git(Path("git"), Path("repo"), "rev-parse")
+        self.assertEqual(result.returncode, 128)
+
+    def test_cannot_run(self) -> None:
+        error = FileNotFoundError(2, "No such file or directory")
+        with mock.patch("subprocess.run", side_effect=error):
+            with self.assertRaises(GitError) as context:
+                query_git(Path("git"), Path("repo"), "remote")
+        self.assertIn("cannot run git: No such file", str(context.exception))
+
+    def test_timeout(self) -> None:
+        error = subprocess.TimeoutExpired(["git"], 30)
+        with mock.patch("subprocess.run", side_effect=error):
+            with self.assertRaises(GitError) as context:
+                query_git(Path("git"), Path("repo"), "rev-parse")
+        self.assertIn(
+            "git rev-parse did not finish within 30 seconds", str(context.exception)
+        )
 
 
 if __name__ == "__main__":
