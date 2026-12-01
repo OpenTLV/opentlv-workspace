@@ -74,6 +74,32 @@ URLs, and tools derive the remote URL from the identity when they need one:
 To check whether an existing checkout belongs to an entry, a tool reduces
 its remote URL to an identity first. An HTTPS URL and an SSH URL for the
 same repository, with or without the `.git` suffix, have the same identity.
+The workspace scripts accept these remote forms:
+
+| Form | Example |
+| --- | --- |
+| HTTPS URL | `https://github.com/OpenTLV/opentlv.git` |
+| SSH URL | `ssh://git@github.com/OpenTLV/opentlv.git` |
+| SCP-style SSH | `git@github.com:OpenTLV/opentlv.git` |
+
+A remote reduces to an identity as follows:
+
+- The host is converted to lowercase and must follow the `host` rule. A
+  port is accepted only if it is the default port of the transport, `443`
+  for HTTPS and `22` for SSH.
+- The path must be exactly `<owner>/<name>`. One `.git` suffix, in any
+  case, and one trailing `/` are removed. The owner and name must then
+  follow the `owner` and `name` rules.
+- The user name and any credentials do not change the identity. An SSH
+  remote must not contain a password.
+- Surrounding white space is ignored.
+
+Any other remote is rejected, including local paths, `file://`, `http://`,
+and `git://` URLs, other ports, extra path segments, a query, or a
+fragment. Remote URLs can contain credentials, so error messages never
+repeat the remote. A tool that shows a remote in a diagnostic replaces
+HTTPS user information, an SSH password, a query, and a fragment with
+`***`.
 
 No entry may identify the host repository,
 `github.com/OpenTLV/opentlv-workspace`.

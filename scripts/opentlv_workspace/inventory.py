@@ -233,7 +233,7 @@ def _check_keys(
     return valid
 
 
-def _host_problem(value: str) -> str | None:
+def host_problem(value: str) -> str | None:
     labels = value.split(".")
     if len(value) > 253 or not all(_HOST_LABEL.fullmatch(item) for item in labels):
         return (
@@ -243,7 +243,7 @@ def _host_problem(value: str) -> str | None:
     return None
 
 
-def _owner_problem(value: str) -> str | None:
+def owner_problem(value: str) -> str | None:
     if not _OWNER.fullmatch(value):
         return (
             "may contain only ASCII letters, digits, and hyphens, "
@@ -252,7 +252,7 @@ def _owner_problem(value: str) -> str | None:
     return None
 
 
-def _name_problem(value: str) -> str | None:
+def name_problem(value: str) -> str | None:
     if not _NAME.fullmatch(value):
         return "may contain only ASCII letters, digits, '.', '_', and '-'"
     if value in (".", ".."):
@@ -282,9 +282,9 @@ def _directory_problem(value: str) -> str | None:
 
 
 _FIELD_CHECKS: dict[str, Callable[[str], str | None]] = {
-    "host": _host_problem,
-    "owner": _owner_problem,
-    "name": _name_problem,
+    "host": host_problem,
+    "owner": owner_problem,
+    "name": name_problem,
     "directory": _directory_problem,
 }
 
