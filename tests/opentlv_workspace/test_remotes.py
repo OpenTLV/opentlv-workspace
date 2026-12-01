@@ -20,6 +20,47 @@ from opentlv_workspace.remotes import (
 REPOSITORY = Repository("github.com", "OpenTLV", "opentlv", "checkout-dir")
 SECRET = "s3cr3t-T0ken"
 
+MALFORMED_REMOTES = (
+    "",
+    "   ",
+    "opentlv",
+    "../opentlv",
+    "/srv/git/OpenTLV/opentlv.git",
+    "C:/repos/OpenTLV/opentlv.git",
+    "C:OpenTLV/opentlv",
+    "\\\\server\\share\\opentlv.git",
+    "file:///srv/git/OpenTLV/opentlv.git",
+    "http://github.com/OpenTLV/opentlv.git",
+    "git://github.com/OpenTLV/opentlv.git",
+    "git+ssh://git@github.com/OpenTLV/opentlv.git",
+    "https://github.com:8443/OpenTLV/opentlv.git",
+    "https://github.com:/OpenTLV/opentlv.git",
+    "ssh://git@github.com:2222/OpenTLV/opentlv.git",
+    "https://github.com",
+    "https://github.com/",
+    "https:///OpenTLV/opentlv.git",
+    "https://github.com/OpenTLV",
+    "https://github.com/OpenTLV/opentlv/tree/main",
+    "https://github.com//OpenTLV/opentlv.git",
+    "https://github.com/OpenTLV/opentlv//",
+    "https://github.com/OpenTLV/opentlv.git?ref=main",
+    "https://github.com/OpenTLV/opentlv.git#main",
+    "https://[::1]/OpenTLV/opentlv.git",
+    "https://github.com./OpenTLV/opentlv.git",
+    "https://git_hub.com/OpenTLV/opentlv.git",
+    "https://github.com/-OpenTLV/opentlv.git",
+    "https://github.com/Open%54LV/opentlv.git",
+    "https://github.com/OpenTLV/open tlv.git",
+    "https://github.com/OpenTLV/.git",
+    "https://github.com/OpenTLV/...git",
+    "git@github.com:/OpenTLV/opentlv.git",
+    "git@github.com:OpenTLV",
+    "@github.com:OpenTLV/opentlv.git",
+    "git user@github.com:OpenTLV/opentlv.git",
+    "ssh://@github.com/OpenTLV/opentlv.git",
+    "github.com:",
+)
+
 
 class RemoteUrlTest(unittest.TestCase):
     def test_https(self) -> None:
@@ -103,47 +144,7 @@ class ParseRemoteTest(unittest.TestCase):
                 self.assertFalse(parse_remote(remote).matches(REPOSITORY))
 
     def test_malformed_and_unsupported_remotes_fail(self) -> None:
-        remotes = [
-            "",
-            "   ",
-            "opentlv",
-            "../opentlv",
-            "/srv/git/OpenTLV/opentlv.git",
-            "C:/repos/OpenTLV/opentlv.git",
-            "C:OpenTLV/opentlv",
-            "\\\\server\\share\\opentlv.git",
-            "file:///srv/git/OpenTLV/opentlv.git",
-            "http://github.com/OpenTLV/opentlv.git",
-            "git://github.com/OpenTLV/opentlv.git",
-            "git+ssh://git@github.com/OpenTLV/opentlv.git",
-            "https://github.com:8443/OpenTLV/opentlv.git",
-            "https://github.com:/OpenTLV/opentlv.git",
-            "ssh://git@github.com:2222/OpenTLV/opentlv.git",
-            "https://github.com",
-            "https://github.com/",
-            "https:///OpenTLV/opentlv.git",
-            "https://github.com/OpenTLV",
-            "https://github.com/OpenTLV/opentlv/tree/main",
-            "https://github.com//OpenTLV/opentlv.git",
-            "https://github.com/OpenTLV/opentlv//",
-            "https://github.com/OpenTLV/opentlv.git?ref=main",
-            "https://github.com/OpenTLV/opentlv.git#main",
-            "https://[::1]/OpenTLV/opentlv.git",
-            "https://github.com./OpenTLV/opentlv.git",
-            "https://git_hub.com/OpenTLV/opentlv.git",
-            "https://github.com/-OpenTLV/opentlv.git",
-            "https://github.com/Open%54LV/opentlv.git",
-            "https://github.com/OpenTLV/open tlv.git",
-            "https://github.com/OpenTLV/.git",
-            "https://github.com/OpenTLV/...git",
-            "git@github.com:/OpenTLV/opentlv.git",
-            "git@github.com:OpenTLV",
-            "@github.com:OpenTLV/opentlv.git",
-            "git user@github.com:OpenTLV/opentlv.git",
-            "ssh://@github.com/OpenTLV/opentlv.git",
-            "github.com:",
-        ]
-        for remote in remotes:
+        for remote in MALFORMED_REMOTES:
             with self.subTest(remote=remote), self.assertRaises(RemoteError):
                 parse_remote(remote)
 
@@ -174,14 +175,8 @@ class RedactRemoteTest(unittest.TestCase):
             f"https://user:{SECRET}@github.com/OpenTLV/opentlv.git": (
                 "https://***@github.com/OpenTLV/opentlv.git"
             ),
-            f"ssh://git:{SECRET}@github.com/OpenTLV/opentlv.git": (
-                "ssh://***@github.com/OpenTLV/opentlv.git"
-            ),
-            f"ssh://{SECRET}!@github.com/OpenTLV/opentlv.git": (
-                "ssh://***@github.com/OpenTLV/opentlv.git"
-            ),
-            f"git+x{SECRET}@github.com:OpenTLV/opentlv.git": (
-                "***@github.com:OpenTLV/opentlv.git"
+            f"https://{SECRET}@github.com:443/OpenTLV/opentlv/": (
+                "https://***@github.com:443/OpenTLV/opentlv/"
             ),
             f"{SECRET}@github.com:OpenTLV/opentlv.git": (
                 "***@github.com:OpenTLV/opentlv.git"
@@ -189,24 +184,31 @@ class RedactRemoteTest(unittest.TestCase):
             f"ssh://{SECRET}@github.com/OpenTLV/opentlv.git": (
                 "ssh://***@github.com/OpenTLV/opentlv.git"
             ),
-            f"https://github.com/OpenTLV/opentlv.git?token={SECRET}": (
-                "https://github.com/OpenTLV/opentlv.git?***"
-            ),
-            f"https://github.com/OpenTLV/opentlv.git#{SECRET}": (
-                "https://github.com/OpenTLV/opentlv.git#***"
-            ),
-            f"git@github.com:OpenTLV/opentlv.git?token={SECRET}": (
-                "git@github.com:OpenTLV/opentlv.git?***"
-            ),
         }
         for remote, expected in cases.items():
             with self.subTest(remote=remote):
                 self.assertEqual(redact_remote(remote), expected)
 
-    def test_unrecognized_remotes_are_redacted_whole(self) -> None:
+    def test_rejected_remotes_are_redacted_whole(self) -> None:
+        for remote in MALFORMED_REMOTES:
+            with self.subTest(remote=remote):
+                self.assertEqual(redact_remote(remote), REDACTED_REMOTE)
+
+    def test_invalid_remotes_with_credentials_are_redacted_whole(self) -> None:
         for remote in (
-            "",
             SECRET,
+            f"https://user:{SECRET}",
+            f"ssh://user:{SECRET}",
+            f"https://{SECRET}",
+            f"https://github.com:{SECRET}/OpenTLV/opentlv.git",
+            f"https://user:{SECRET}@github.com:{SECRET}/OpenTLV/opentlv.git",
+            f"https://github.com/OpenTLV/opentlv/{SECRET}",
+            f"https://github.com/OpenTLV/opentlv.git?token={SECRET}",
+            f"https://github.com/OpenTLV/opentlv.git#{SECRET}",
+            f"git@github.com:OpenTLV/opentlv.git?token={SECRET}",
+            f"ssh://git:{SECRET}@github.com/OpenTLV/opentlv.git",
+            f"ssh://{SECRET}!@github.com/OpenTLV/opentlv.git",
+            f"git+x{SECRET}@github.com:OpenTLV/opentlv.git",
             f"invalid://{SECRET}@host/repo",
             f"http://user:{SECRET}@github.com/OpenTLV/opentlv.git",
             f"file:///srv/git/{SECRET}/opentlv.git",
@@ -228,11 +230,27 @@ class RedactRemoteTest(unittest.TestCase):
                 self.assertEqual(redact_remote(remote), REDACTED_REMOTE)
 
     def test_never_reveals_credentials(self) -> None:
-        # The secret is in the position of user information in every case.
+        # The secret is in the position of user information, a password, or
+        # a port in every case.
         remotes = [
             f"{prefix}{SECRET}{suffix}"
-            for prefix in ("", "https://", "https://u:", "ssh://git:", "git:", "x://")
-            for suffix in ("@", "@github.com/o/n", "@github.com:o/n", "@h:o/n?q")
+            for prefix in (
+                "",
+                "https://",
+                "https://u:",
+                "https://github.com:",
+                "ssh://git:",
+                "ssh://u:",
+                "git:",
+                "x://",
+            )
+            for suffix in (
+                "",
+                "@",
+                "@github.com/o/n",
+                "@github.com:o/n",
+                "@h:o/n?q",
+            )
         ]
         for remote in remotes:
             with self.subTest(remote=remote):

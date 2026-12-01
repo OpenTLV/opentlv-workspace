@@ -123,54 +123,34 @@ def parse_remote(remote: str) -> RemoteIdentity:
 def redact_remote(remote: str) -> str:
     """Return ``remote`` in a form that is safe to show in a diagnostic.
 
-    Only HTTPS and SSH URLs and SCP-style SSH remotes are shown. User
-    information is replaced with ``***``, because a token can be written as
-    the user name; only the conventional SSH user ``git`` is kept. A query
-    or fragment is replaced as well. Any other remote,
-    including one with white space or control characters, is replaced by
-    :data:`REDACTED_REMOTE` as a whole, so an unrecognized form never
-    reveals credentials.
+    A remote is shown only if :func:`parse_remote` accepts it, so its host,
+    port, and path have passed validation and it has no query or fragment.
+    User information is then replaced with ``***``, because a token can be
+    written as the user name; only the conventional SSH user ``git`` is
+    kept. Any other remote is replaced by :data:`REDACTED_REMOTE` as a
+    whole, so a remote that fails validation never reveals credentials. The
+    :class:`RemoteError` from :func:`parse_remote` explains why it failed.
     """
-    text = remote.strip()
-    if not text.isprintable() or any(char.isspace() for char in text):
+    try:
+        parse_remote(remote)
+    except RemoteError:
         return REDACTED_REMOTE
+    text = remote.strip()
     url = _URL.fullmatch(text)
     if url is not None:
-        scheme = url["scheme"].lower()
-        if scheme not in (Transport.HTTPS, Transport.SSH):
-            return REDACTED_REMOTE
-        authority = url["authority"]
-        userinfo, at, host = authority.rpartition("@")
-        if at and (scheme != Transport.SSH or userinfo != _SSH_DEFAULT_USER):
-            authority = f"***@{host}"
-        return f"{url['scheme']}://{authority}{url['path']}{_redact_rest(url['rest'])}"
-    if "://" in text:
-        return REDACTED_REMOTE
+        userinfo, at, host_port = url["authority"].rpartition("@")
+        if not at:
+            return text
+        if url["scheme"].lower() == Transport.SSH and userinfo == _SSH_DEFAULT_USER:
+            return text
+        return f"{url['scheme']}://***@{host_port}{url['path']}"
     scp = _SCP.fullmatch(text)
-    if (
-        scp is None
-        or _DRIVE_LETTER.fullmatch(scp["host"])
-        or any(char in scp["path"] for char in "@:")
-    ):
-        # A password in "user:password@host:path" would end up in the path.
+    if scp is None:  # parse_remote accepts only the forms above.
         return REDACTED_REMOTE
     user = scp["user"]
-    prefix = ""
-    if user is not None:
-        prefix = f"{user}@" if user == _SSH_DEFAULT_USER else "***@"
-    path, rest = _split_rest(scp["path"])
-    return f"{prefix}{scp['host']}:{path}{_redact_rest(rest)}"
-
-
-def _split_rest(path: str) -> tuple[str, str]:
-    for index, char in enumerate(path):
-        if char in "?#":
-            return path[:index], path[index:]
-    return path, ""
-
-
-def _redact_rest(rest: str | None) -> str:
-    return f"{rest[0]}***" if rest else ""
+    if user is None or user == _SSH_DEFAULT_USER:
+        return text
+    return f"***@{scp['host']}:{scp['path']}"
 
 
 def _parse_url(url: re.Match[str]) -> RemoteIdentity:
