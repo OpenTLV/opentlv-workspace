@@ -12,14 +12,20 @@ import tempfile
 import unittest
 from collections.abc import Mapping
 from pathlib import Path
+from unittest import mock
 
 from tests.support import (
     REPOSITORY_ROOT,
     SYSTEM_GIT,
+    VALID_ENTRIES,
     copy_scripts,
+    fake_ssh_environment,
     hermetic_git_environment,
+    inventory_text,
     make_checkout,
     make_host,
+    make_remote,
+    run_git,
     snapshot,
     tree,
     write_text,
@@ -73,6 +79,7 @@ class BootstrapScriptTest(unittest.TestCase):
 
         result = run(
             str(script),
+            "--dry-run",
             "--transport",
             "ssh",
             cwd=elsewhere,
@@ -107,9 +114,12 @@ class BootstrapScriptTest(unittest.TestCase):
     @unittest.skipIf(SYSTEM_GIT is None, "Git is not installed")
     def test_repository_checkout_with_default_transport(self) -> None:
         assert SYSTEM_GIT is not None
-        result = run(str(SCRIPT), "--git", str(SYSTEM_GIT), cwd=self.parent)
         # The siblings of this checkout belong to the contributor, so they
-        # may be missing, valid, or conflicting; the plan is printed anyway.
+        # may be missing, valid, or conflicting, and --dry-run keeps the test
+        # from cloning next to them; the plan is printed anyway.
+        result = run(
+            str(SCRIPT), "--dry-run", "--git", str(SYSTEM_GIT), cwd=self.parent
+        )
         self.assertIn(result.returncode, (0, 1), result.stderr)
         self.assertIn("Transport: https\n", result.stdout)
         self.assertIn(
@@ -117,7 +127,7 @@ class BootstrapScriptTest(unittest.TestCase):
         )
 
     @unittest.skipIf(SYSTEM_GIT is None, "Git is not installed")
-    def test_existing_checkouts_and_conflicts(self) -> None:
+    def test_dry_run_reports_existing_checkouts_and_conflicts(self) -> None:
         assert SYSTEM_GIT is not None
         root = make_host(self.parent / "work")
         work = root.parent
@@ -131,6 +141,7 @@ class BootstrapScriptTest(unittest.TestCase):
 
         result = run(
             str(SCRIPT),
+            "--dry-run",
             "--root",
             str(root),
             "--git",
@@ -227,6 +238,191 @@ class BootstrapScriptTest(unittest.TestCase):
                 self.assertEqual(result.stdout, "")
                 self.assertIn(fragment, result.stderr)
         self.assertUnchanged(before)
+
+
+@unittest.skipIf(SYSTEM_GIT is None, "Git is not installed")
+class BootstrapRunTest(unittest.TestCase):
+    """Run bootstrap with SSH remotes served from local bare repositories."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name).resolve()
+        fixtures = base / "fixtures"
+        fixtures.mkdir()
+        self.remotes = fixtures / "remotes"
+        self.environment = {
+            **hermetic_git_environment(fixtures),
+            **fake_ssh_environment(fixtures, self.remotes),
+        }
+        # Fixture commands must see the same configuration as the script.
+        patcher = mock.patch.dict(os.environ, self.environment)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.work = base / "work"
+
+    def bootstrap(self, root: Path) -> subprocess.CompletedProcess[str]:
+        assert SYSTEM_GIT is not None
+        return run(
+            str(SCRIPT),
+            "--root",
+            str(root),
+            "--git",
+            str(SYSTEM_GIT),
+            "--transport",
+            "ssh",
+            cwd=self.work,
+            extra_env=self.environment,
+        )
+
+    def statuses(self, result: subprocess.CompletedProcess[str]) -> list[str]:
+        return [
+            line.removeprefix("    status:   ")
+            for line in result.stdout.splitlines()
+            if line.startswith("    status:")
+        ]
+
+    def test_fresh_setup_clones_every_sibling_and_repeat_skips_them(self) -> None:
+        root = make_host(self.work)
+        for item in VALID_ENTRIES:
+            make_remote(self.remotes, item["owner"], item["name"])
+
+        first = self.bootstrap(root)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertEqual(first.stderr, "")
+        self.assertEqual(self.statuses(first), ["cloned", "cloned"])
+        self.assertEqual(
+            first.stdout.splitlines()[-1],
+            "Bootstrapped 2 managed repositories: 2 cloned, 0 skipped, "
+            "0 conflicting, 0 failed, 0 not cloned.",
+        )
+        for item in VALID_ENTRIES:
+            checkout = self.work / item["directory"]
+            self.assertEqual(
+                run_git("remote", "get-url", "origin", cwd=checkout).strip(),
+                f"git@github.com:OpenTLV/{item['name']}.git",
+            )
+            self.assertEqual(
+                (checkout / "README.md").read_text(encoding="utf-8"), "fixture\n"
+            )
+        # Only the managed checkouts were created; nothing was built or installed.
+        self.assertEqual(
+            sorted(path.name for path in self.work.iterdir()),
+            [".github", "opentlv", "opentlv-workspace"],
+        )
+
+        before = snapshot(self.work)
+        second = self.bootstrap(root)
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertEqual(second.stderr, "")
+        self.assertEqual(
+            self.statuses(second),
+            ["existing checkout, skipped", "existing checkout, skipped"],
+        )
+        self.assertEqual(
+            second.stdout.splitlines()[-1],
+            "Bootstrapped 2 managed repositories: 0 cloned, 2 skipped, "
+            "0 conflicting, 0 failed, 0 not cloned.",
+        )
+        self.assertEqual(snapshot(self.work), before)
+
+    def test_mixed_outcomes_report_failure_and_continue(self) -> None:
+        entries = (
+            VALID_ENTRIES[0],
+            {
+                "host": "github.com",
+                "owner": "OpenTLV",
+                "name": "example",
+                "directory": "example",
+            },
+            VALID_ENTRIES[1],
+        )
+        root = make_host(self.work, inventory=inventory_text(entries))
+        existing = make_checkout(
+            self.work / ".github", origin="https://github.com/OpenTLV/.github"
+        )
+        write_text(existing / "README.md", "uncommitted change\n")
+        make_remote(self.remotes, "OpenTLV", "example")
+        # No remote is served for opentlv, so its clone fails.
+        before = snapshot(existing)
+
+        result = self.bootstrap(root)
+
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(
+            self.statuses(result),
+            ["existing checkout, skipped", "cloned", "clone failed"],
+        )
+        self.assertEqual(
+            result.stdout.splitlines()[-1],
+            "Bootstrapped 3 managed repositories: 1 cloned, 1 skipped, "
+            "0 conflicting, 1 failed, 0 not cloned.",
+        )
+        stderr = result.stderr.splitlines()
+        self.assertEqual(len(stderr), 2, stderr)
+        self.assertTrue(
+            stderr[0].startswith(
+                f"error: github.com/OpenTLV/opentlv: {self.work / 'opentlv'}: "
+                "cannot be cloned: git clone failed with exit status "
+            ),
+            stderr[0],
+        )
+        self.assertTrue(
+            stderr[0].endswith("; nothing was created at the path"), stderr[0]
+        )
+        self.assertNotIn(str(self.remotes), result.stderr)
+        self.assertEqual(
+            stderr[1],
+            "1 clone(s) failed. Resolve the problems and run bootstrap again; "
+            "it skips the checkouts that are already valid.",
+        )
+        self.assertEqual(snapshot(existing), before)
+        self.assertTrue((self.work / "example" / ".git").is_dir())
+        self.assertFalse((self.work / "opentlv").exists())
+
+        # Once the remote is available, a repeated run completes the setup.
+        make_remote(self.remotes, "OpenTLV", "opentlv")
+        again = self.bootstrap(root)
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertEqual(
+            self.statuses(again),
+            ["existing checkout, skipped", "existing checkout, skipped", "cloned"],
+        )
+
+    def test_conflict_blocks_every_clone_and_redacts_credentials(self) -> None:
+        root = make_host(self.work)
+        for item in VALID_ENTRIES:
+            make_remote(self.remotes, item["owner"], item["name"])
+        make_checkout(
+            self.work / "opentlv",
+            origin="https://user:token@github.com/OpenTLV/other.git",
+        )
+        before = snapshot(self.work)
+
+        result = self.bootstrap(root)
+
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(
+            self.statuses(result), ["missing, not cloned", "conflict, left unchanged"]
+        )
+        self.assertEqual(
+            result.stdout.splitlines()[-1],
+            "Bootstrapped 2 managed repositories: 0 cloned, 0 skipped, "
+            "1 conflicting, 0 failed, 1 not cloned.",
+        )
+        self.assertEqual(
+            result.stderr.splitlines(),
+            [
+                f"error: github.com/OpenTLV/opentlv: {self.work / 'opentlv'}: has the "
+                "remote 'origin' https://***@github.com/OpenTLV/other.git, which "
+                "identifies github.com/OpenTLV/other, not github.com/OpenTLV/opentlv; "
+                "move it aside so that bootstrap can clone the repository here",
+                "1 conflicting checkout(s) found; no repositories were cloned. "
+                "Resolve the conflicts and run bootstrap again.",
+            ],
+        )
+        self.assertNotIn("token", result.stdout + result.stderr)
+        self.assertEqual(snapshot(self.work), before)
 
 
 if __name__ == "__main__":

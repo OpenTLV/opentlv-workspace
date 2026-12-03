@@ -208,6 +208,54 @@ output of Git is never repeated in a message.
 A clone may contact the remote and can take a while. It has no time limit,
 because Git can ask for credentials or a passphrase on the terminal.
 
+## Bootstrap results
+
+`scripts/bootstrap.py` runs in this order and stops at the first step that
+finds a problem:
+
+1. Read and validate the inventory and locate Git. If either fails, every
+   problem is reported and no file is changed.
+2. Inspect the path of every entry, as described in
+   [existing checkouts](#existing-checkouts), before anything is cloned.
+3. If any path is a conflict, clone nothing. Otherwise clone every missing
+   path in [inventory order](#ordering), as described in
+   [cloning missing checkouts](#cloning-missing-checkouts). A failed clone
+   does not stop the clones that follow it.
+
+Refusing every clone while a conflict exists keeps a run from preparing
+only part of a workspace that the contributor must fix anyway. After the
+conflict is resolved, the next run clones everything that is still missing.
+
+Each entry gets exactly one outcome, reported in inventory order:
+
+| Outcome | Status line | Meaning |
+| --- | --- | --- |
+| Cloned | `cloned` | The path was missing and now holds a verified checkout. |
+| Skipped | `existing checkout, skipped` | The path was already a valid checkout and was not changed. |
+| Conflict | `conflict, left unchanged` | The path holds something else and was not changed. |
+| Failed | `clone failed` | The clone failed or did not pass verification. |
+| Not cloned | `missing, not cloned` | The path is missing, but a conflict elsewhere blocked cloning. |
+
+The last line of standard output counts each outcome. Standard error lists
+one message for each conflict and failed clone, naming the entry, the path,
+and a fix, followed by a line that says what to do next. Messages follow
+the redaction rules of [repository identity](#repository-identity) and
+never repeat the output of Git.
+
+The exit status is `0` when every entry is cloned or skipped, `1` when the
+inventory or Git is invalid, a path conflicts, or a clone fails, and `2`
+for a usage error. Because valid checkouts are skipped, running bootstrap
+again after fixing a problem is safe.
+
+`--dry-run` stops after step 2. It reports each path as `missing`,
+`existing checkout, left unchanged`, or `conflict`, changes no files, needs
+no network access, and exits with `1` only if the inventory, Git, or a path
+has a problem.
+
+Bootstrap only prepares the checkouts. It does not build components,
+install dependencies, or set up the contributor tools of a managed
+repository.
+
 ## Ordering
 
 Entries are sorted in ascending order by `host`, then `owner`, then `name`,

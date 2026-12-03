@@ -114,8 +114,27 @@ The [managed repository inventory](inventory.md) lists them in
 `repositories.toml`, and the [workspace layout](layout.md#workspace-layout)
 shows where they go.
 
-For each entry, run this from the host checkout, replacing the
-placeholders with the entry's values:
+From the host checkout, run:
+
+```sh
+python scripts/bootstrap.py
+```
+
+The script clones every managed repository whose checkout is missing, over
+HTTPS by default; pass `--transport ssh` to use SSH remotes. It skips
+checkouts that are already valid and never changes or removes an existing
+path. It prints one status per repository and a summary, and exits with a
+non-zero status if a checkout conflicts or a clone fails. Run it again
+after fixing a reported problem. To see what it would do without cloning,
+pass `--dry-run`. The outcomes and exit status are described in
+[bootstrap results](inventory.md#bootstrap-results).
+
+The script needs Git and the Python standard library only. Each managed
+repository has its own contributor setup, which the workspace does not
+install.
+
+To clone a repository by hand instead, run this from the host checkout for
+its entry, replacing the placeholders with the entry's values:
 
 ```sh
 git clone https://<host>/<owner>/<name>.git ../<directory>
@@ -125,8 +144,7 @@ The inventory also allows an SSH remote,
 `git@<host>:<owner>/<name>.git`; see
 [repository identity](inventory.md#repository-identity). Clone into the
 directory that the entry names, because the editor workspace expects it
-there. Each managed repository has its own contributor setup, which the
-workspace does not install.
+there.
 
 ## Open the editor workspace
 

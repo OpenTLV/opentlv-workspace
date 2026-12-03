@@ -8,7 +8,8 @@ SPDX-License-Identifier: MIT
 OpenTLV Workspace will provide a shared development environment for OpenTLV
 repositories. This repository is being set up. Its tooling currently
 validates the [managed repository inventory](docs/inventory.md) and the
-multi-root editor workspace.
+multi-root editor workspace, and `scripts/bootstrap.py` clones the managed
+repositories that are missing.
 
 The managed repositories are cloned next to this checkout, and
 `opentlv.code-workspace` opens them together in VS Code. The
