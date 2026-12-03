@@ -92,9 +92,14 @@ checkouts, and the contributor's home directory.
   line endings on every platform.
 - **Inventories and editor workspaces.** Render them with
   `inventory_text()` and `workspace_text()`, starting from `VALID_ENTRIES`
-  or `entry(**overrides)` for a single changed field. Do not copy the real
-  `repositories.toml` into a test; tests must not depend on the current
-  list of managed repositories.
+  or `entry(**overrides)` for a single changed field, so that the test does
+  not depend on the current list of managed repositories. The only
+  exception is a test whose purpose is to validate the real
+  `repositories.toml` and `opentlv.code-workspace`, such as the checks
+  that the real inventory is valid and matches the editor workspace, or
+  that `scripts/bootstrap.py --dry-run` accepts it. Such a test reads the
+  real files without changing them or copies them into its temporary
+  directory, and never inspects the contributor's sibling checkouts.
 - **Host checkouts.** `make_host()` creates a host with an inventory and an
   editor workspace, and `copy_scripts()` copies the current `scripts/`
   into it for tests that run a script.
