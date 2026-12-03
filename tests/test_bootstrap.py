@@ -6,22 +6,20 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
-from collections.abc import Mapping
 from pathlib import Path
-from unittest import mock
 
 from tests.support import (
     REPOSITORY_ROOT,
     SYSTEM_GIT,
     VALID_ENTRIES,
     copy_scripts,
-    fake_ssh_environment,
-    hermetic_git_environment,
     inventory_text,
+    isolate_git,
     make_checkout,
     make_host,
     make_remote,
@@ -35,16 +33,12 @@ SCRIPT = REPOSITORY_ROOT / "scripts" / "bootstrap.py"
 
 
 def run(
-    *args: str,
-    cwd: Path,
-    path: str | None = None,
-    extra_env: Mapping[str, str] | None = None,
+    *args: str, cwd: Path, path: str | None = None
 ) -> subprocess.CompletedProcess[str]:
-    env: dict[str, str] | None = None
-    if path is not None or extra_env:
-        env = {**os.environ, **(extra_env or {})}
-        if path is not None:
-            env["PATH"] = path
+    # The script inherits the Git isolation of the calling test.
+    env = dict(os.environ)
+    if path is not None:
+        env["PATH"] = path
     # -B keeps Python from writing bytecode caches, so the file tree before
     # and after a run shows only changes that the script itself makes.
     return subprocess.run(
@@ -59,9 +53,14 @@ def run(
 
 class BootstrapScriptTest(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.parent = Path(self._tmp.name).resolve()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name).resolve()
+        fixtures = base / "fixtures"
+        fixtures.mkdir()
+        isolate_git(self, fixtures)
+        self.parent = base / "parent"
+        self.parent.mkdir()
 
     def assertUnchanged(self, before: list[str]) -> None:
         self.assertEqual(tree(self.parent), before)
@@ -112,19 +111,27 @@ class BootstrapScriptTest(unittest.TestCase):
         self.assertUnchanged(before)
 
     @unittest.skipIf(SYSTEM_GIT is None, "Git is not installed")
-    def test_repository_checkout_with_default_transport(self) -> None:
+    def test_repository_inventory_with_default_transport(self) -> None:
+        # The inventory of this checkout is copied into a temporary host, so
+        # the contributor's sibling checkouts are never inspected.
         assert SYSTEM_GIT is not None
-        # The siblings of this checkout belong to the contributor, so they
-        # may be missing, valid, or conflicting, and --dry-run keeps the test
-        # from cloning next to them; the plan is printed anyway.
-        result = run(
-            str(SCRIPT), "--dry-run", "--git", str(SYSTEM_GIT), cwd=self.parent
-        )
-        self.assertIn(result.returncode, (0, 1), result.stderr)
+        root = self.parent / "opentlv-workspace"
+        root.mkdir()
+        for name in ("repositories.toml", "opentlv.code-workspace"):
+            shutil.copyfile(REPOSITORY_ROOT / name, root / name)
+        script = copy_scripts(root) / "bootstrap.py"
+        before = tree(self.parent)
+
+        result = run(str(script), "--dry-run", "--git", str(SYSTEM_GIT), cwd=root)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Transport: https\n", result.stdout)
         self.assertIn(
             "    remote:   https://github.com/OpenTLV/opentlv.git\n", result.stdout
         )
+        self.assertIn(f"    checkout: {self.parent / 'opentlv'}\n", result.stdout)
+        self.assertNotIn(str(REPOSITORY_ROOT.parent), result.stdout)
+        self.assertUnchanged(before)
 
     @unittest.skipIf(SYSTEM_GIT is None, "Git is not installed")
     def test_dry_run_reports_existing_checkouts_and_conflicts(self) -> None:
@@ -136,7 +143,6 @@ class BootstrapScriptTest(unittest.TestCase):
         )
         write_text(dirty / "README.md", "uncommitted change\n")
         make_checkout(work / "opentlv", origin="https://github.com/OpenTLV/other.git")
-        environment = hermetic_git_environment(self.parent)
         before = snapshot(self.parent)
 
         result = run(
@@ -147,7 +153,6 @@ class BootstrapScriptTest(unittest.TestCase):
             "--git",
             str(SYSTEM_GIT),
             cwd=self.parent,
-            extra_env=environment,
         )
         self.assertEqual(result.returncode, 1, result.stderr)
         stdout = result.stdout.splitlines()
@@ -198,7 +203,6 @@ class BootstrapScriptTest(unittest.TestCase):
     def test_dry_run_with_every_checkout_valid_succeeds(self) -> None:
         assert SYSTEM_GIT is not None
         root = make_host(self.parent)
-        environment = hermetic_git_environment(self.parent)
         for item in VALID_ENTRIES:
             make_checkout(
                 self.parent / item["directory"],
@@ -214,7 +218,6 @@ class BootstrapScriptTest(unittest.TestCase):
             "--git",
             str(SYSTEM_GIT),
             cwd=self.parent,
-            extra_env=environment,
         )
 
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -307,14 +310,8 @@ class BootstrapRunTest(unittest.TestCase):
         fixtures = base / "fixtures"
         fixtures.mkdir()
         self.remotes = fixtures / "remotes"
-        self.environment = {
-            **hermetic_git_environment(fixtures),
-            **fake_ssh_environment(fixtures, self.remotes),
-        }
-        # Fixture commands must see the same configuration as the script.
-        patcher = mock.patch.dict(os.environ, self.environment)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        # Fixture commands see the same configuration as the script.
+        isolate_git(self, fixtures, remotes=self.remotes)
         self.work = base / "work"
 
     def bootstrap(self, root: Path) -> subprocess.CompletedProcess[str]:
@@ -328,7 +325,6 @@ class BootstrapRunTest(unittest.TestCase):
             "--transport",
             "ssh",
             cwd=self.work,
-            extra_env=self.environment,
         )
 
     def statuses(self, result: subprocess.CompletedProcess[str]) -> list[str]:

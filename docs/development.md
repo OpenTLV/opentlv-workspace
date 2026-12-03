@@ -97,6 +97,12 @@ python -m unittest discover --start-directory tests --top-level-directory .
 python scripts/check_inventory.py
 ```
 
+The tests create every Git repository in a temporary directory, ignore your
+Git configuration, credentials, and `GIT_*` variables, and refuse remotes
+other than local paths, so they never contact a server or change your
+checkouts. New tests that run Git call `isolate_git()` from
+`tests/support.py` first; fixture commands fail outside it.
+
 [Contributor tooling](tooling.md#running-the-checks) lists every hook and
 its configuration. Before opening a pull request, also run
 `git diff --check origin/main` to find whitespace errors that the change
