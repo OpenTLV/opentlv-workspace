@@ -31,7 +31,8 @@ _VERSION = re.compile(r"git version (\d+\.\d+\S*)(?: .*)?")
 # Environment variables that make Git use a repository, work tree, or object
 # store other than the one found from the directory passed with -C, or that
 # change how far Git searches for it. They are removed for queries, so the
-# answer describes the directory itself.
+# answer describes the directory itself, and for clones, so the new
+# repository is created at the requested path.
 REPOSITORY_ENVIRONMENT = frozenset(
     {
         "GIT_ALTERNATE_OBJECT_DIRECTORIES",
@@ -143,6 +144,49 @@ def query_git(
     started or does not finish within :data:`QUERY_TIMEOUT_SECONDS`.
     """
     command = [str(executable), "-C", str(directory), *args]
+    return _run(command, args[0] if args else "", timeout=QUERY_TIMEOUT_SECONDS)
+
+
+def clone_git(
+    executable: Path, url: str, destination: Path
+) -> subprocess.CompletedProcess[str]:
+    """Clone ``url`` into the absolute path ``destination`` and return the result.
+
+    The command runs as ``git clone --quiet --origin origin -- <url>
+    <destination>`` from an argument vector, without a shell, with no input,
+    from the parent directory of ``destination``, and with the variables in
+    :data:`REPOSITORY_ENVIRONMENT` removed. ``--`` keeps the URL and the
+    destination from being read as options, and ``--origin`` names the
+    remote ``origin`` whatever ``clone.defaultRemoteName`` says. Git refuses
+    to clone into a path that exists and is not an empty directory, so an
+    existing file or checkout is never overwritten.
+
+    There is no time limit, because a clone can take long and Git may ask
+    for credentials on the terminal. A non-zero exit status is returned, not
+    raised. :class:`GitError` is raised only if Git cannot be started.
+    """
+    if not destination.is_absolute():
+        raise ValueError(f"the clone destination {destination} is not absolute")
+    command = [
+        str(executable),
+        "clone",
+        "--quiet",
+        "--origin",
+        "origin",
+        "--",
+        url,
+        str(destination),
+    ]
+    return _run(command, "clone", cwd=destination.parent)
+
+
+def _run(
+    command: list[str],
+    name: str,
+    *,
+    timeout: float | None = None,
+    cwd: Path | None = None,
+) -> subprocess.CompletedProcess[str]:
     environment = {
         key: value
         for key, value in os.environ.items()
@@ -156,16 +200,14 @@ def query_git(
             encoding="utf-8",
             errors="replace",
             env=environment,
-            timeout=QUERY_TIMEOUT_SECONDS,
+            cwd=cwd,
+            timeout=timeout,
             check=False,
         )
     except subprocess.TimeoutExpired:
-        raise GitError(
-            f"git {args[0] if args else ''} did not finish within "
-            f"{QUERY_TIMEOUT_SECONDS} seconds"
-        ) from None
+        raise GitError(f"git {name} did not finish within {timeout} seconds") from None
     except OSError as error:
-        raise GitError(f"cannot run {executable}: {error.strerror or error}") from None
+        raise GitError(f"cannot run {command[0]}: {error.strerror or error}") from None
 
 
 def parse_version(output: str) -> str | None:
