@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added GitHub Actions workflows: `PR` runs every quality check on pull requests, and `Main` runs the inventory check and the offline workspace tests after each merge to `main`. (#50)
 - Documented how to run and write the workspace tests, the fixture conventions, the coverage each change must include, and the integration tests that the pinned repository integration work owns. (#45)
 - Documented the platform assumptions and expected skips of the workspace tests, and recorded the Windows and Linux Python versions they were validated on. (#44)
 - Added a bootstrap guide that covers prerequisites, choosing HTTPS or SSH, what bootstrap never changes, and how to recover from conflicts and failed clones without deleting data. (#35)

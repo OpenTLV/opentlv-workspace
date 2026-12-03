@@ -57,6 +57,11 @@ following on 2026-11-27.
   exact check names and source app IDs, then require the applicable checks
   and an up-to-date branch under the [governance baseline].
 
+The `PR` workflow reports the `quality` check on pull requests, and the
+`Main` workflow reports the `smoke` check on pushes to `main`. See
+[continuous integration](ci.md). Neither check is required yet. Record the
+verified check names and app ID here when the required checks are activated.
+
 On 2026-11-27, every commit on `main` had a verified signature, including
 the regular merge commit `bab14aa` and the commit it introduced, `01320d7`.
 

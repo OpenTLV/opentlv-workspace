@@ -124,7 +124,8 @@ pre-commit run --all-files --show-diff-on-failure
 ```
 
 The commands need network access only to download the locked wheels from
-PyPI. The hooks run offline.
+PyPI. The hooks run offline. The `PR` workflow runs these commands; see
+[continuous integration](ci.md).
 
 The inventory check and the workspace tests need no contributor tools. A
 CI job that runs only them, for example on every supported Python version,

@@ -175,12 +175,13 @@ belongs to a CI workflow, not to the unit test suite.
 
 ## Hosted CI
 
-The repository has no CI workflows yet. [#8], *Establish workspace CI and
-security gates*, runs this suite on hosted Windows, Linux, and macOS
-runners with the command from [running the suite](#running-the-suite).
-Until then, the local run is the only validation. A pull request reports
-the commands it ran locally and their results, and does not describe them
-as CI results.
+The `PR` and `Main` workflows run this suite on a hosted Linux runner with
+CPython 3.11 and the command from [running the suite](#running-the-suite).
+See [continuous integration](ci.md). [#8], *Establish workspace CI and
+security gates*, extends this to hosted Windows, Linux, and macOS runners
+and every supported Python version. Until then, the other platforms are
+validated only locally. A pull request reports the commands it ran locally
+and their results, and does not describe them as CI results.
 
 ## Prerequisites
 
