@@ -177,10 +177,60 @@ New releases of a pinned package version can add files with new hashes.
 Regenerate the lock if an install reports a missing hash for a supported
 platform.
 
+## Dependabot updates
+
+`.github/dependabot.yml` schedules Dependabot version updates for two
+ecosystems:
+
+| Ecosystem | Files | Schedule | Pull request |
+| --- | --- | --- | --- |
+| GitHub Actions | Action pins in `.github/workflows` | Monthly, releases at least seven days old | One `github-actions` group |
+| pip | `requirements-dev.in`, `requirements-dev.txt`, `requirements-lock.in`, `requirements-lock.txt`, and `requirements-actions.txt` | Monthly, releases at least seven days old | One `python-tools` group |
+
+Dependabot security updates are a repository setting, not part of this file.
+They open a separate pull request for a vulnerable dependency without waiting
+for the cooldown. The actionlint release in the workflow analyzers is not
+covered; update it as described in
+[updating the analyzers](ci.md#updating-the-analyzers).
+
+A Dependabot pull request is a proposal. Dependabot regenerates or edits the
+hash-locked files with its own tools, so its result can differ from the
+output of the pinned generator. Review it like a manual update before
+merging:
+
+1. Review the release notes of every changed package and any added
+   dependency, as for a manual update.
+2. If a `.txt` lock changed but its `.in` file did not, set the new exact
+   version in the `.in` file.
+3. Install the generator from the pull request's `requirements-lock.txt`
+   into a new environment, as described in
+   [updating the pins](#updating-the-pins). Regenerate each changed lock with
+   the command in its header, without `--upgrade` options. If the result
+   differs from the pull request, commit the regenerated file to the pull
+   request branch.
+4. For `requirements-actions.txt`, confirm that the file lists exactly the
+   wheel hashes of the release, as described in
+   [updating the analyzers](ci.md#updating-the-analyzers).
+5. For an action update, verify that the release tag resolves to the pinned
+   commit and update the [action pins](ci.md#action-pins) table.
+6. Update the versions in the [pinned tools](#pinned-tools) table. Install
+   the new lock into a new virtual environment, then run
+   `python -m pip check` and `pre-commit run --all-files`.
+
+Commits pushed to a Dependabot branch must be signed, like every commit
+merged to `main`. After such a commit, Dependabot no longer rebases the
+pull request. Never merge a pull request whose lock differs from the output
+of the pinned generator. The `quality` job installs every lock with
+`--require-hashes` and fails on a missing hash, but it does not compare a
+lock with the generator output.
+
 ## Limitations
 
 - The Python interpreter, pip, and `venv` come from the contributor's
   system and are outside the lock.
+- No check compares a lock with the output of the pinned generator. The
+  reviewer regenerates the lock, as described in
+  [Dependabot updates](#dependabot-updates).
 - A tool installed globally takes effect only if it appears before the
   virtual environment on `PATH`. Activate the environment so that the locked
   tools are used.

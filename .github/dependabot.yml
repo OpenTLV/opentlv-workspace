@@ -1,0 +1,34 @@
+# SPDX-FileCopyrightText: 2026 Marek Cingel
+# SPDX-License-Identifier: MIT
+
+# Scheduled version updates. Dependabot alerts and security updates are
+# repository settings and are not configured here. Every update is a proposal
+# that is reviewed as described in docs/tooling.md#dependabot-updates before it is
+# merged.
+version: 2
+updates:
+  # Workflow actions are pinned to full commit SHAs. Dependabot updates the SHA
+  # and its version comment together.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions:
+        patterns: ["*"]
+
+  # Hash-locked tool requirements: requirements-dev.in/.txt,
+  # requirements-lock.in/.txt, and requirements-actions.txt. Before merging,
+  # the lock files must match the output of the pinned generator, and
+  # requirements-actions.txt must list exactly the wheel hashes of the release.
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      python-tools:
+        patterns: ["*"]
