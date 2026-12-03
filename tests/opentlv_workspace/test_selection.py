@@ -36,6 +36,7 @@ from opentlv_workspace.selection import (
     remove_tree,
     select_siblings,
 )
+from opentlv_workspace.verification import Check, Verification
 from tests.support import (
     SYSTEM_GIT,
     inventory_text,
@@ -297,6 +298,12 @@ class SelectSiblingsTest(_ScenarioTest):
             [checkout.component for checkout in selected.checkouts],
             list(self.plan().components),
         )
+        for checkout in selected.checkouts:
+            verified = checkout.verification
+            assert verified is not None
+            self.assertTrue(verified.verified)
+            self.assertEqual(verified.revision, checkout.component.revision)
+            self.assertEqual(verified.origin, checkout.component.repository.identity)
 
     def test_selects_only_managed_repositories(self) -> None:
         self.make_siblings()
@@ -361,6 +368,10 @@ class SelectSiblingsTest(_ScenarioTest):
             f"is at {newer}, not at the pinned commit {self.revisions['opentlv']}",
         )
         self.assertIsNone(selected.checkouts[0].problem)
+        verified = selected.checkouts[1].verification
+        assert verified is not None
+        self.assertIs(verified.failed, Check.REVISION)
+        self.assertEqual(verified.revision, newer)
         self.assertEqual(head(paths["opentlv"]), newer)
         self.assertEqual(snapshot(self.base), before)
 
@@ -389,6 +400,9 @@ class SelectSiblingsTest(_ScenarioTest):
         problem = self.assertProblem(
             selected, ".github", "is missing", "never clones", "bootstrap.py"
         )
+        verified = selected.checkouts[0].verification
+        assert verified is not None
+        self.assertIs(verified.failed, Check.CHECKOUT)
         self.assertEqual(
             [str(item) for item in selected.diagnostics],
             [f"github.com/OpenTLV/.github: {missing}: {problem}"],
@@ -463,6 +477,10 @@ class RemoteCheckoutsTest(_ScenarioTest):
                 )
                 self.assertEqual(run_git("tag", cwd=path), "")
                 self.assertEqual(run_git("status", "--porcelain", cwd=path), "")
+                verified = checkout.verification
+                assert verified is not None
+                self.assertTrue(verified.verified)
+                self.assertEqual(verified.revision, component.revision)
             self.assertEqual(
                 (root / "opentlv" / "README.md").read_text(encoding="utf-8"),
                 "fixture\n",
@@ -507,6 +525,8 @@ class RemoteCheckoutsTest(_ScenarioTest):
                 "the pinned commit exists",
             )
             self.assertNotIn("fatal", problem)
+            # Verification never ran, so nothing was observed.
+            self.assertIsNone(selected.checkouts[1].verification)
             self.assertIsNone(selected.checkouts[0].problem)
             self.assertEqual(
                 head(selected.checkouts[0].path), self.revisions[".github"]
@@ -591,14 +611,18 @@ class RemoteCheckoutsTest(_ScenarioTest):
         self.assertEqual(os.listdir(self.temporary), [])
 
     def test_failed_verification_is_reported(self) -> None:
-        def conflict(target: Target, revision: str, git: Path) -> CheckoutStatus:
-            return CheckoutStatus(target, CheckoutState.CONFLICT, "is odd")
+        def conflict(target: Target, revision: str, git: Path) -> Verification:
+            status = CheckoutStatus(target, CheckoutState.CONFLICT, "is odd")
+            return Verification(status, Check.CLEAN_WORK_TREE, None, revision)
 
-        with mock.patch.object(selection, "verify_checkout", side_effect=conflict):
+        with mock.patch.object(selection, "verify", side_effect=conflict):
             with remote_checkouts(self.plan(), base=self.temporary) as selected:
                 self.assertProblem(
                     selected, "opentlv", "but failed verification: is odd"
                 )
+                verified = selected.checkouts[1].verification
+                assert verified is not None
+                self.assertIs(verified.failed, Check.CLEAN_WORK_TREE)
         self.assertEqual(os.listdir(self.temporary), [])
 
     def test_hooks_and_templates_of_the_user_configuration_do_not_run(

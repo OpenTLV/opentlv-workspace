@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added `scripts/check_integration.py`, which verifies the checkouts of either pinned integration scenario and writes a JSON provenance report with the workspace revision, the pinned and actual revision of each repository, and the outcome of each check. A run that cannot verify the workspace or a checkout still writes its report and exits with a non-zero status. (#64)
 - Pinned integration now uses a checkout only if its `origin` identifies the repository, it is at the pinned commit, and it has no uncommitted changes or untracked files, in both checkout scenarios. A checkout that fails is reported and never changed. (#63)
 - Pinned integration can now take its checkouts from the existing sibling checkouts, which it only inspects and never changes, or check out the pinned commits into a temporary directory that is removed afterwards. (#62)
 - Added `integration.toml`, which pins each managed repository to a reviewed commit for pinned integration. `scripts/check_inventory.py` rejects branch or tag names, abbreviated or malformed SHAs, and pins that do not match the inventory, and the review procedure for changing a pin is documented. (#61)

@@ -22,7 +22,7 @@ from opentlv_workspace.checkouts import (
 )
 from opentlv_workspace.git import Git, query_git
 from opentlv_workspace.inventory import Repository
-from opentlv_workspace.remotes import REDACTED_REMOTE, Transport
+from opentlv_workspace.remotes import REDACTED_REMOTE, Transport, parse_remote
 from tests.support import (
     SYSTEM_GIT,
     isolate_git,
@@ -40,6 +40,10 @@ READ_ONLY_COMMANDS = {
     ("remote",),
     ("remote", "get-url", "origin"),
 }
+
+
+def remote_identity(remote: str) -> str:
+    return parse_remote(remote).identity
 
 
 @unittest.skipIf(SYSTEM_GIT is None, "Git is not installed")
@@ -88,6 +92,41 @@ class InspectCheckoutTest(unittest.TestCase):
                 status = self.inspect()
                 self.assertIs(status.state, CheckoutState.EXISTING, status)
                 self.assertIsNone(status.problem)
+                self.assertTrue(status.work_tree)
+                self.assertEqual(status.origin, remote_identity(remote))
+
+    def test_records_the_work_tree_and_the_origin_that_was_found(self) -> None:
+        # The origin is recorded as the identity that it reduces to, without
+        # the URL or its credentials, also if it identifies another
+        # repository.
+        path = self.target().path
+        self.assertEqual(
+            (self.inspect().work_tree, self.inspect().origin), (False, None)
+        )
+        path.mkdir()
+        self.assertEqual(
+            (self.inspect().work_tree, self.inspect().origin), (False, None)
+        )
+        make_checkout(path)
+        self.assertEqual(
+            (self.inspect().work_tree, self.inspect().origin), (True, None)
+        )
+        run_git(
+            "remote",
+            "add",
+            "origin",
+            "https://secret@github.com/Other/opentlv.git",
+            cwd=path,
+        )
+        status = self.inspect()
+        self.assertIs(status.state, CheckoutState.CONFLICT)
+        self.assertEqual(
+            (status.work_tree, status.origin), (True, "github.com/Other/opentlv")
+        )
+        run_git("remote", "set-url", "origin", "not a remote", cwd=path)
+        self.assertEqual(
+            (self.inspect().work_tree, self.inspect().origin), (True, None)
+        )
 
     def test_dirty_checkout_is_valid_and_unchanged(self) -> None:
         path = make_checkout(self.target().path, origin=HTTPS_URL)
