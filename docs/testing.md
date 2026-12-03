@@ -121,6 +121,9 @@ checkouts, and the contributor's home directory.
   under test, calls `isolate_git(self, directory)` in `setUp` before any
   Git command. It removes the contributor's `GIT_*` variables, ignores the
   global and system configuration, and allows only local paths as remotes.
+  It also disables automatic maintenance and garbage collection, so no
+  background Git process changes a checkout after a fixture command
+  returns.
   `run_git()` refuses to run outside it. Skip such a test class with
   `@unittest.skipIf(SYSTEM_GIT is None, "Git is not installed")`.
 - **Repositories and remotes.** `make_checkout()` creates a checkout with

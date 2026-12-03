@@ -32,6 +32,12 @@ FIXTURE_TIMEOUT_SECONDS = 60
 # commands run only while one of them is the global configuration.
 _HERMETIC_CONFIGS: set[str] = set()
 
+# Content of those files. Git runs automatic maintenance after commands such
+# as `git commit`, by default as a detached background process. It could
+# create or remove files under `.git` after the command returns, so a later
+# snapshot() would show changes that the code under test did not make.
+_HERMETIC_CONFIG = b"[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n"
+
 VALID_ENTRIES: tuple[Mapping[str, str], ...] = (
     {
         "host": "github.com",
@@ -118,13 +124,14 @@ def snapshot(directory: Path) -> dict[str, bytes | None]:
 def hermetic_git_environment(directory: Path) -> dict[str, str]:
     """Return variables that keep Git from reading user and system config.
 
-    ``directory`` receives an empty global configuration file. Only local
-    paths may be used as remotes, so Git refuses HTTPS, SSH, and Git
+    ``directory`` receives a global configuration file that only disables
+    automatic maintenance and garbage collection. Only local paths may be
+    used as remotes, so Git refuses HTTPS, SSH, and Git
     protocol remotes instead of contacting a server. Prefer
     :func:`isolate_git`, which also removes the contributor's Git variables.
     """
     config = directory / "gitconfig"
-    config.write_bytes(b"")
+    config.write_bytes(_HERMETIC_CONFIG)
     _HERMETIC_CONFIGS.add(str(config))
     return {
         "GIT_ALLOW_PROTOCOL": "file",
