@@ -170,6 +170,44 @@ the path aside or adding the missing remote. It never repeats the error
 output of Git, which can contain values from local configuration; a failed
 Git command is reported by its name and exit status only.
 
+## Cloning missing checkouts
+
+Bootstrap clones a repository only into a path that inspection classified
+as missing. Existing checkouts and conflicts are never cloned into, and the
+clone of each missing path is independent, so one failure does not prevent
+the others.
+
+- Immediately before the clone, bootstrap checks again that nothing exists
+  at the path. A path that appeared after inspection, including an empty
+  directory, is reported and not cloned.
+- The clone runs as `git clone --quiet --origin origin -- <url> <path>`,
+  where `<url>` is the remote URL of the entry for the chosen
+  [transport](#repository-identity) and `<path>` is the absolute path
+  `<parent>/<directory>`. Git runs from an argument list, without a shell,
+  and with the variables that select another repository removed. `--`
+  keeps the URL and path from being read as options, and `--origin` names
+  the remote `origin` regardless of `clone.defaultRemoteName`. Git itself
+  refuses to clone into a path that is not an empty directory, so a path
+  that appears while Git starts is not overwritten either.
+- After a successful clone, bootstrap inspects the new checkout with the
+  rules in [existing checkouts](#existing-checkouts). The clone succeeds
+  only if it is the root of a Git work tree whose `origin` reduces to the
+  identity of the entry, so a later run accepts it unchanged. A
+  `url.<base>.insteadOf` rewrite to a remote that does not reduce to the
+  identity fails this check.
+
+Bootstrap never removes anything. When a clone fails, the message names the
+entry, the path, and the exit status of `git clone`, and says whether Git
+left data at the path. Git normally removes a directory that it created for
+a failed clone, but it keeps the repository when, for example, the transfer
+succeeds and the checkout of the files fails. Data that Git left, and a
+clone that fails inspection, stay in place for the contributor to inspect
+and move aside before running bootstrap again. As with inspection, the
+output of Git is never repeated in a message.
+
+A clone may contact the remote and can take a while. It has no time limit,
+because Git can ask for credentials or a passphrase on the terminal.
+
 ## Ordering
 
 Entries are sorted in ascending order by `host`, then `owner`, then `name`,
