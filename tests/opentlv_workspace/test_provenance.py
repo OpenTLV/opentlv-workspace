@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -153,14 +154,21 @@ class _ProvenanceTest(unittest.TestCase):
         )
 
     def assertNoPaths(self, report: dict[str, Any]) -> None:
-        forms = {
-            form.lower()
+        """Fail if ``report`` holds an absolute path, a random name, or a secret.
+
+        A path counts only as a whole path, so ``/tmp`` is found in
+        ``/tmp/x`` but not in ``<temporary>/tmpx`` or ``/tmpx``. The random
+        name of the test directory must not appear anywhere.
+        """
+        paths = [
+            re.compile(rf"(?<![\w.>~-]){re.escape(form)}(?![\w.-])", re.IGNORECASE)
             for path in (self.base, Path(tempfile.gettempdir()), Path.home())
-            for form in (str(path), str(path.resolve()))
-        }
+            for form in {str(path), str(path.resolve())}
+        ]
         for value in strings(report):
-            for form in forms:
-                self.assertNotIn(form, value.lower())
+            for pattern in paths:
+                self.assertIsNone(pattern.search(value), value)
+            self.assertNotIn(self.base.name, value)
             self.assertNotIn("secret", value)
 
 
@@ -358,9 +366,22 @@ class RemoteProvenanceTest(_ProvenanceTest):
             self.assertEqual(item["checks"], outcomes())
             self.assertIsNone(item["problem"])
         self.assertEqual(
-            [item["source"] for item in report["problems"]], [TEMPORARY_SOURCE]
+            [(item["source"], item["location"]) for item in report["problems"]],
+            [(TEMPORARY_SOURCE, "<temporary>")],
         )
         self.assertNoPaths(report)
+
+    def test_temporary_directory_failure_is_reported_deterministically(
+        self,
+    ) -> None:
+        # The chosen directories differ only in random names, which the
+        # report must not contain.
+        rendered = []
+        for _ in range(2):
+            blocker = Path(tempfile.mkdtemp(dir=self.base)) / "file"
+            write_text(blocker, "not a directory\n")
+            rendered.append(render_report(self.report(Scenario.REMOTE, base=blocker)))
+        self.assertEqual(rendered[0], rendered[1])
 
     def test_cleanup_failure_fails_a_verified_run(self) -> None:
         error = IntegrationError(
@@ -465,7 +486,9 @@ class InspectWorkspaceTest(unittest.TestCase):
 
 
 class PathRedactorTest(unittest.TestCase):
-    def evidence(self, host: Path, directory: Path | None) -> Evidence:
+    def evidence(
+        self, host: Path, directory: Path | None, temporary: Path | None = None
+    ) -> Evidence:
         return Evidence(
             Scenario.SIBLING,
             host,
@@ -475,6 +498,19 @@ class PathRedactorTest(unittest.TestCase):
             (),
             directory,
             (),
+            temporary,
+        )
+
+    def test_replaces_a_chosen_temporary_directory_as_a_whole(self) -> None:
+        base = Path(tempfile.gettempdir()).resolve() / "redaction"
+        chosen = base / "tmprb45o35w" / "file"
+        redact = path_redactor(self.evidence(base / "host", None, chosen))
+        self.assertEqual(
+            redact(f"{chosen}: cannot be created"), "<temporary>: cannot be created"
+        )
+        self.assertEqual(
+            redact(str(chosen / "opentlv-integration-x1y2")),
+            f"<temporary>{os.sep}opentlv-integration-x1y2",
         )
 
     def test_replaces_the_paths_of_the_run_longest_first(self) -> None:

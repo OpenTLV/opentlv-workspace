@@ -396,8 +396,11 @@ and no absolute paths:
   changed files inside a checkout.
 - In every message and location, the host checkout is replaced with
   `<workspace>`, the directory of the checkouts with `<checkouts>`, the
-  system temporary directory with `<temporary>`, and the home directory
-  with `~`. On Windows the separator stays `\`.
+  directory in which the remote scenario creates its temporary directory,
+  by default the system temporary directory, with `<temporary>`, and the
+  home directory with `~`. Each path is replaced as a whole, so no random
+  part of a temporary directory name remains. On Windows the separator
+  stays `\`.
 
 The console output is meant for the person who runs the script and keeps
 the absolute paths.

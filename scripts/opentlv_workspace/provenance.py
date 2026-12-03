@@ -140,7 +140,9 @@ class Evidence:
     be resolved. ``checkouts`` holds one entry per component if the
     checkouts were selected, and is empty otherwise. ``directory`` holds
     the checkouts, if it is known. ``diagnostics`` lists every problem in
-    the order it was found.
+    the order it was found. ``temporary`` is the directory in which the
+    remote scenario creates its temporary directory, if the caller chose
+    one instead of the system temporary directory.
     """
 
     scenario: Scenario
@@ -151,6 +153,7 @@ class Evidence:
     checkouts: tuple[SelectedCheckout, ...]
     directory: Path | None
     diagnostics: tuple[Diagnostic, ...]
+    temporary: Path | None = None
 
     @property
     def passed(self) -> bool:
@@ -234,6 +237,7 @@ def collect_evidence(
         checkouts,
         directory,
         tuple(diagnostics),
+        base if scenario is Scenario.REMOTE else None,
     )
 
 
@@ -341,10 +345,13 @@ def path_redactor(evidence: Evidence) -> Callable[[str], str]:
     """Return a function that replaces the absolute paths of a run in text.
 
     The host checkout becomes ``<workspace>``, the directory of the
-    checkouts ``<checkouts>``, the temporary directory ``<temporary>``, and
-    the home directory ``~``. Longer paths are replaced first, so a path
-    inside another keeps the more specific placeholder. A file system root
-    is never replaced.
+    checkouts ``<checkouts>``, the directory in which the remote scenario
+    creates its temporary directory ``<temporary>``, whether the caller chose
+    it or it is the system temporary directory, and the home directory
+    ``~``. Each path is replaced as a whole, so no part of a generated or
+    random name remains. Longer paths are replaced first, so a path inside
+    another keeps the more specific placeholder. A file system root is never
+    replaced.
     """
     temporary = tempfile.gettempdir()
     home = os.path.expanduser("~")
@@ -355,6 +362,11 @@ def path_redactor(evidence: Evidence) -> Callable[[str], str]:
         (home, HOME_PLACEHOLDER),
         (os.path.realpath(home), HOME_PLACEHOLDER),
     ]
+    if evidence.temporary is not None:
+        # The temporary directory error names the path as the caller gave it.
+        chosen = str(evidence.temporary)
+        candidates.append((chosen, TEMPORARY_PLACEHOLDER))
+        candidates.append((os.path.realpath(chosen), TEMPORARY_PLACEHOLDER))
     if evidence.directory is not None:
         candidates.append((str(evidence.directory), CHECKOUTS_PLACEHOLDER))
     prefixes = sorted(
