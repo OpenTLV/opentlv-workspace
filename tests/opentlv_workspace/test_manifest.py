@@ -415,6 +415,55 @@ class MembershipTest(unittest.TestCase):
         self.assertEqual(len(found), 1)
         self.assertIn("entry 1: name:", found[0])
 
+    def test_entry_numbers_count_malformed_entries(self) -> None:
+        # Diagnostics name entries by their position in the file, also after
+        # a malformed entry that validation left out.
+        malformed = pin(name=".github", revision="main")
+        opentlv = valid_pins()[1]
+        self.assertEqual(
+            problems(
+                malformed,
+                opentlv,
+                dict(opentlv, revision=SHA),
+                pin(name="tools"),
+                pin(name="opentlv-workspace"),
+            ),
+            [
+                "integration.toml: entry 1: revision: 'main' is a branch, tag, or "
+                "other Git ref or revision expression, which can move; pin the "
+                "full 40-digit commit SHA that was reviewed",
+                f"integration.toml: entry 3 ({OPENTLV}): duplicates the pin of "
+                "entry 2; pin each repository once, identities are compared "
+                "case-insensitively",
+                "integration.toml: entry 4 (github.com/OpenTLV/tools): is not a "
+                "managed repository in repositories.toml; pin only repositories "
+                "that the inventory lists",
+                "integration.toml: entry 5 (github.com/OpenTLV/opentlv-workspace): "
+                "identifies the host repository github.com/OpenTLV/opentlv-workspace; "
+                "the workspace revision is recorded when integration runs and is "
+                "never pinned",
+            ],
+        )
+
+    def test_order_names_entry_by_file_position(self) -> None:
+        # The order is checked only when every entry is well-formed, so the
+        # entry number already matches the file; this pins that behavior.
+        pins = valid_pins()
+        self.assertEqual(
+            problems(pins[1], pins[0]),
+            [
+                f"integration.toml: entry 2 ({GITHUB}): is out of order; list "
+                "pins in the order of repositories.toml: "
+                f"{GITHUB}, {OPENTLV}"
+            ],
+        )
+
+    def test_result_pins_skip_malformed_entries(self) -> None:
+        malformed = pin(name=".github", revision="main")
+        data = {"version": 1, "repositories": [malformed, valid_pins()[1]]}
+        result = validate_manifest(data, INVENTORY)
+        self.assertEqual([item.name for item in result.pins], ["opentlv"])
+
     def test_membership_not_checked_without_inventory(self) -> None:
         self.assertEqual(
             problems(pin(name="tools"), pin(name="other"), inventory=None), []

@@ -156,7 +156,10 @@ def validate_manifest(
             # The remaining rules belong to the supported version only.
             return ManifestResult((), tuple(diagnostics))
 
-    pins: list[Pin] = []
+    # Each well-formed pin with its 1-based position in the file, so that
+    # diagnostics name the entry as written even when earlier ones are
+    # malformed.
+    numbered: list[tuple[int, Pin]] = []
     structure_valid = False
     if "repositories" in data:
         entries = data["repositories"]
@@ -174,13 +177,14 @@ def validate_manifest(
             for index, entry in enumerate(entries, start=1):
                 pin = _validate_entry(entry, index, report)
                 if pin is not None:
-                    pins.append(pin)
+                    numbered.append((index, pin))
                 else:
                     structure_valid = False
 
     if inventory is not None:
-        _check_membership(pins, inventory, report, complete=structure_valid)
-    return ManifestResult(tuple(pins), tuple(diagnostics))
+        _check_membership(numbered, inventory, report, complete=structure_valid)
+    pins = tuple(pin for _, pin in numbered)
+    return ManifestResult(pins, tuple(diagnostics))
 
 
 def entry_location(index: int, pin: Pin | None = None) -> str:
@@ -254,15 +258,16 @@ def _validate_entry(
 
 
 def _check_membership(
-    pins: Sequence[Pin],
+    numbered: Sequence[tuple[int, Pin]],
     inventory: Sequence[Repository],
     report: Report,
     *,
     complete: bool,
 ) -> None:
-    """Check that ``pins`` name every inventory entry once, as written there.
+    """Check that the pins name every inventory entry once, as written there.
 
-    Missing pins and the order are reported only if every entry is
+    ``numbered`` holds each well-formed pin with its 1-based entry number in
+    the file. Missing pins and the order are reported only if every entry is
     well-formed (``complete``), because a malformed entry may be the one
     that looks missing.
     """
@@ -271,8 +276,8 @@ def _check_membership(
         for position, repository in enumerate(inventory)
     }
     seen: dict[str, int] = {}
-    order: list[tuple[int, int]] = []
-    for index, pin in enumerate(pins, start=1):
+    order: list[tuple[int, int, Pin]] = []
+    for index, pin in numbered:
         location = entry_location(index, pin)
         first = seen.setdefault(pin.identity_key, index)
         if first != index:
@@ -303,7 +308,7 @@ def _check_membership(
                 location,
                 f"must be written as in {INVENTORY_FILE}: {expected}",
             )
-        order.append((position, index))
+        order.append((position, index, pin))
 
     if not complete:
         return
@@ -314,11 +319,11 @@ def _check_membership(
                 f"missing a pin for {repository.identity}; every repository in "
                 f"{INVENTORY_FILE} needs exactly one reviewed revision",
             )
-    for (previous, _), (position, index) in pairwise(order):
+    for (previous, _, _), (position, index, pin) in pairwise(order):
         if position < previous:
             expected_order = ", ".join(item.identity for item in inventory)
             report(
-                entry_location(index, pins[index - 1]),
+                entry_location(index, pin),
                 f"is out of order; list pins in the order of {INVENTORY_FILE}: "
                 f"{expected_order}",
             )
