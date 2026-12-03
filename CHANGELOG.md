@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `scripts/bootstrap.py` now clones the missing managed repositories, skips valid checkouts, and reports a result for each repository with a non-zero exit status on conflicts or failed clones. `--dry-run` reports without cloning. (#34)
 - Added safe cloning of missing managed repositories with inventory-derived HTTPS or SSH URLs. Clones never overwrite existing paths, are verified against the inventory, and leave data from failed clones in place. (#33)
 - `scripts/bootstrap.py` inspects existing managed checkouts without changing them and reports conflicts, such as unrelated directories or mismatched `origin` remotes, with non-destructive fixes. (#32)
 - Added remote identity parsing for HTTPS, SSH, and SCP-style remotes, so equivalent forms match the inventory and diagnostics never show credentials. (#31)

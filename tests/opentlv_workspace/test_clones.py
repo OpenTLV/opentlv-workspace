@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import os
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -25,9 +24,11 @@ from opentlv_workspace.inventory import Repository
 from opentlv_workspace.remotes import Transport, remote_url
 from tests.support import (
     SYSTEM_GIT,
+    fake_ssh_environment,
     hermetic_git_environment,
     make_checkout,
     make_host,
+    make_remote,
     run_git,
     snapshot,
     write_text,
@@ -36,21 +37,6 @@ from tests.support import (
 OPENTLV = Repository("github.com", "OpenTLV", "opentlv", "opentlv")
 GITHUB = Repository("github.com", "OpenTLV", ".github", ".github")
 MISSING = Repository("github.com", "OpenTLV", "missing", "missing")
-
-# Serves "git@<host>:<path>" from bare repositories under a local directory,
-# so SSH remotes clone without network access. Git runs it as
-# <command> <host> "git-upload-pack '<path>'".
-FAKE_SSH = """\
-import shlex
-import subprocess
-import sys
-from pathlib import Path
-
-git, root = sys.argv[1], Path(sys.argv[2])
-program, path = shlex.split(sys.argv[-1])
-service = program.removeprefix("git-")
-sys.exit(subprocess.run([git, service, str(root / path)]).returncode)
-"""
 
 
 @unittest.skipIf(SYSTEM_GIT is None, "Git is not installed")
@@ -64,26 +50,15 @@ class CloneTest(unittest.TestCase):
         self.remotes = self.base / "remotes"
         self.parent = self.base / "parent"
         self.parent.mkdir()
-        script = self.base / "fake_ssh.py"
-        write_text(script, FAKE_SSH)
-        environment = hermetic_git_environment(self.base)
-        environment["GIT_SSH_COMMAND"] = " ".join(
-            f'"{Path(item).as_posix()}"'
-            for item in (sys.executable, script, self.git, self.remotes)
-        )
-        environment["GIT_SSH_VARIANT"] = "simple"
+        environment = {
+            **hermetic_git_environment(self.base),
+            **fake_ssh_environment(self.base, self.remotes),
+        }
         patcher = mock.patch.dict(os.environ, environment)
         patcher.start()
         self.addCleanup(patcher.stop)
         for repository in (OPENTLV, GITHUB):
-            self.make_remote(repository)
-
-    def make_remote(self, repository: Repository) -> Path:
-        source = make_checkout(self.base / "sources" / repository.name)
-        bare = self.remotes / repository.owner / f"{repository.name}.git"
-        bare.parent.mkdir(parents=True, exist_ok=True)
-        run_git("clone", "--quiet", "--bare", str(source), str(bare), cwd=self.base)
-        return bare
+            make_remote(self.remotes, repository.owner, repository.name)
 
     def target(
         self, repository: Repository = OPENTLV, transport: Transport = Transport.SSH

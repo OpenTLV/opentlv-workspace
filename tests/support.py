@@ -9,6 +9,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
@@ -162,6 +163,52 @@ def make_checkout(
     if origin is not None:
         run_git("remote", "add", "origin", origin, cwd=path)
     return path
+
+
+# Serves "git@<host>:<path>" from bare repositories under a local directory,
+# so SSH remotes clone without network access. Git runs it as
+# <command> <host> "git-upload-pack '<path>'".
+FAKE_SSH = """import shlex
+import subprocess
+import sys
+from pathlib import Path
+
+git, root = sys.argv[1], Path(sys.argv[2])
+program, path = shlex.split(sys.argv[-1])
+service = program.removeprefix("git-")
+sys.exit(subprocess.run([git, service, str(root / path)]).returncode)
+"""
+
+
+def fake_ssh_environment(directory: Path, remotes: Path) -> dict[str, str]:
+    """Return variables that serve SSH remotes from bare repositories.
+
+    ``directory`` receives the fake SSH command. A remote
+    ``git@<host>:<owner>/<name>.git`` is served from
+    ``<remotes>/<owner>/<name>.git``, as :func:`make_remote` creates it, so
+    clones need no network access.
+    """
+    assert SYSTEM_GIT is not None, "Git is not installed"
+    script = directory / "fake_ssh.py"
+    write_text(script, FAKE_SSH)
+    command = " ".join(
+        f'"{Path(item).as_posix()}"'
+        for item in (sys.executable, script, SYSTEM_GIT, remotes)
+    )
+    return {"GIT_SSH_COMMAND": command, "GIT_SSH_VARIANT": "simple"}
+
+
+def make_remote(remotes: Path, owner: str, name: str) -> Path:
+    """Create the bare repository ``<remotes>/<owner>/<name>.git``.
+
+    It holds the single commit of :func:`make_checkout`, whose source
+    checkout is created under ``<remotes>/../sources``.
+    """
+    source = make_checkout(remotes.parent / "sources" / owner / name)
+    bare = remotes / owner / f"{name}.git"
+    bare.parent.mkdir(parents=True, exist_ok=True)
+    run_git("clone", "--quiet", "--bare", str(source), str(bare), cwd=remotes.parent)
+    return bare
 
 
 def copy_scripts(root: Path) -> Path:
