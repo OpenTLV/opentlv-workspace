@@ -254,7 +254,8 @@ has a problem.
 
 Bootstrap only prepares the checkouts. It does not build components,
 install dependencies, or set up the contributor tools of a managed
-repository.
+repository. The [bootstrap guide](bootstrap.md) describes how to run it and
+how to recover from each kind of problem.
 
 ## Ordering
 

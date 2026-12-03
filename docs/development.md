@@ -123,28 +123,14 @@ python scripts/bootstrap.py
 The script clones every managed repository whose checkout is missing, over
 HTTPS by default; pass `--transport ssh` to use SSH remotes. It skips
 checkouts that are already valid and never changes or removes an existing
-path. It prints one status per repository and a summary, and exits with a
-non-zero status if a checkout conflicts or a clone fails. Run it again
-after fixing a reported problem. To see what it would do without cloning,
-pass `--dry-run`. The outcomes and exit status are described in
-[bootstrap results](inventory.md#bootstrap-results).
+path. Run it again after fixing a reported problem, and pass `--dry-run`
+to see what it would do without cloning.
 
 The script needs Git and the Python standard library only. Each managed
 repository has its own contributor setup, which the workspace does not
-install.
-
-To clone a repository by hand instead, run this from the host checkout for
-its entry, replacing the placeholders with the entry's values:
-
-```sh
-git clone https://<host>/<owner>/<name>.git ../<directory>
-```
-
-The inventory also allows an SSH remote,
-`git@<host>:<owner>/<name>.git`; see
-[repository identity](inventory.md#repository-identity). Clone into the
-directory that the entry names, because the editor workspace expects it
-there.
+install. The [bootstrap guide](bootstrap.md) covers the prerequisites,
+options, output, safety guarantees, recovery from conflicts and failed
+clones, and cloning by hand.
 
 ## Open the editor workspace
 
@@ -194,6 +180,7 @@ work, so the file is usable with only the host checked out.
 | Document | Covers |
 | --- | --- |
 | [Repository layout and Python support](layout.md) | Where files belong, the sibling checkout layout and its ownership, supported Python versions, and the runtime and contributor dependency contracts |
+| [Bootstrapping the workspace](bootstrap.md) | Cloning the managed repositories with `scripts/bootstrap.py`, HTTPS or SSH, safety guarantees, and recovery from conflicts and failed clones |
 | [Managed repository inventory](inventory.md) | The authoritative list of managed repositories, its format, and how to change it |
 | [Contributor tooling](tooling.md) | Pinned tools, every pre-commit hook, CI commands, and how to update the pins |
 | [Licensing metadata](licensing.md) | SPDX file headers, `REUSE.toml`, and third-party material |
