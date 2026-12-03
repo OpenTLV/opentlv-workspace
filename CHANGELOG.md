@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added the `Tests` workflow, which runs the inventory check and the offline workspace tests on Windows, Linux, and macOS with CPython 3.11 to 3.15, and `scripts/run_tests.py`, which fails when a test is skipped for an unexpected reason. (#51)
 - Added GitHub Actions workflows: `PR` runs every quality check on pull requests, and `Main` runs the inventory check and the offline workspace tests after each merge to `main`. (#50)
 - Documented how to run and write the workspace tests, the fixture conventions, the coverage each change must include, and the integration tests that the pinned repository integration work owns. (#45)
 - Documented the platform assumptions and expected skips of the workspace tests, and recorded the Windows and Linux Python versions they were validated on. (#44)
