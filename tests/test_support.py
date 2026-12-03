@@ -110,6 +110,17 @@ class IsolateGitTest(unittest.TestCase):
         self.assertNotIn("insteadof", listed.lower())
         self.assertFalse(self.marker.exists(), "a contributor hook ran")
 
+    def test_automatic_maintenance_is_disabled(self) -> None:
+        # Detached maintenance after a commit could change `.git` after the
+        # fixture returns and make snapshot() comparisons fail.
+        isolate_git(self, self.fixtures)
+        checkout = make_checkout(self.base / "checkout")
+        for key, value in (("maintenance.auto", "false"), ("gc.auto", "0")):
+            with self.subTest(key=key):
+                self.assertEqual(
+                    run_git("config", "--get", key, cwd=checkout).strip(), value
+                )
+
     def test_live_remotes_are_refused_without_network(self) -> None:
         isolate_git(self, self.fixtures)
         for url in LIVE_REMOTES:

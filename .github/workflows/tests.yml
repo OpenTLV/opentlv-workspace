@@ -49,7 +49,9 @@ jobs:
       - name: Check the repository inventory and editor workspace
         run: python scripts/check_inventory.py
       - name: Run the offline workspace tests and check the skips
-        run: python scripts/run_tests.py --python '${{ matrix.python }}'
+        env:
+          PYTHON_VERSION: ${{ matrix.python }}
+        run: python scripts/run_tests.py --python "$PYTHON_VERSION"
 
   tests:
     name: tests

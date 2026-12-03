@@ -1,0 +1,66 @@
+# SPDX-FileCopyrightText: 2026 Marek Cingel
+# SPDX-License-Identifier: MIT
+
+# Workflow analyzer gate. Checks every workflow with actionlint for syntax,
+# expression, and action input errors, and with zizmor for security issues.
+# The job name `workflow-analyzers` is the stable check name. See
+# docs/ci.md.
+name: Workflow analyzers
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels its older run. Runs for pushes to main
+# and manual runs are never cancelled, so each merge to main is checked.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  workflow-analyzers:
+    name: workflow-analyzers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: '3.11'
+      - name: Install actionlint
+        run: |
+          mkdir -p .cache/actionlint
+          curl --fail --silent --show-error --location \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz \
+            --output .cache/actionlint/actionlint.tar.gz
+          echo '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  .cache/actionlint/actionlint.tar.gz' \
+            | sha256sum --check --strict
+          tar -xzf .cache/actionlint/actionlint.tar.gz -C .cache/actionlint actionlint
+      - name: Check workflow correctness
+        run: .cache/actionlint/actionlint -shellcheck= -pyflakes=
+      - name: Install zizmor
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r requirements-actions.txt
+      - name: Check workflow security offline
+        if: github.event_name != 'push'
+        run: zizmor --offline --strict-collection --collect=workflows .
+      - name: Check workflow security online
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          : "${GH_TOKEN:?a GitHub token is required for the online audits}"
+          zizmor --strict-collection --collect=workflows .
