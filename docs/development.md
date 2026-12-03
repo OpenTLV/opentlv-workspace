@@ -115,7 +115,9 @@ its configuration. Before opening a pull request, also run
 introduces.
 
 On a pull request, the `PR` workflow runs the same pre-commit checks, and
-the `Main` workflow runs the inventory check and the tests after each merge.
+the `Tests` workflow runs the inventory check and the tests on Windows,
+Linux, and macOS with every supported Python version. The `Main` workflow
+runs the inventory check and the tests after each merge.
 See [continuous integration](ci.md). Record the checks you ran locally and
 their results in the pull request, separately from the CI results.
 

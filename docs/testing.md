@@ -48,6 +48,20 @@ python -m unittest tests.opentlv_workspace.test_clones.CloneTest -v
 python -m unittest discover --start-directory tests --top-level-directory . -k redact
 ```
 
+To run the suite and also check the skips, as the hosted
+[test matrix](ci.md#test-matrix) does, run:
+
+```sh
+python scripts/run_tests.py
+```
+
+It prints the platform, the Python and Git versions, and whether symbolic
+links can be created, runs the full suite with `-v` detail, and fails if
+Git is missing or a test is skipped for a reason that
+[expected skips](#expected-skips) does not list for the platform. Add
+`--python 3.X` to also fail unless the interpreter is a final CPython 3.X
+release.
+
 A partial run does not replace the full run. Before opening a pull request,
 run the full suite, or `pre-commit run --all-files`, which includes it.
 
@@ -177,11 +191,11 @@ belongs to a CI workflow, not to the unit test suite.
 
 The `PR` and `Main` workflows run this suite on a hosted Linux runner with
 CPython 3.11 and the command from [running the suite](#running-the-suite).
-See [continuous integration](ci.md). [#8], *Establish workspace CI and
-security gates*, extends this to hosted Windows, Linux, and macOS runners
-and every supported Python version. Until then, the other platforms are
-validated only locally. A pull request reports the commands it ran locally
-and their results, and does not describe them as CI results.
+The `Tests` workflow runs it with `scripts/run_tests.py` on hosted
+Windows, Linux, and macOS runners with every supported CPython release, and
+fails on an unexpected skip. See [continuous integration](ci.md). A pull
+request reports the commands it ran locally and their results, and does not
+describe them as CI results.
 
 ## Prerequisites
 
@@ -213,7 +227,9 @@ The tests and the code under test handle these platform differences:
 ## Expected skips
 
 A test is skipped only for the reasons below. The reason in the table is
-the one `unittest -v` prints.
+the one `unittest -v` prints. `scripts/run_tests.py` enforces this table
+through `EXPECTED_SKIPS` in `scripts/opentlv_workspace/skips.py`; update
+both together.
 
 | Test | Skipped on | Reason |
 | --- | --- | --- |
@@ -224,7 +240,7 @@ the one `unittest -v` prints.
 | `test_git.FindGitTest.test_explicit_path_without_execute_permission` | Windows | `Windows has no execute permission bit` |
 | `test_checkouts.InspectCheckoutTest.test_symbolic_link` | Windows without the symbolic link privilege | `cannot create symbolic links: ...` |
 | `test_checkouts.InspectCheckoutTest.test_dangling_symbolic_link` | Windows without the symbolic link privilege | `cannot create symbolic links: ...` |
-| Every test that runs Git | Any platform without Git | `Git is not installed` |
+| Every test that runs Git | Any platform without Git | `Git is not installed`. `scripts/run_tests.py` treats this skip as a failure and requires Git |
 
 Windows grants the symbolic link privilege to administrators and, with
 [Developer Mode] enabled, to every account. Without it, both symbolic link
@@ -233,21 +249,32 @@ run reports two.
 
 ## Validation record
 
-Each run used the command from [running the suite](#running-the-suite) with
-`-v`, offline, from a clean checkout that contains this document.
-The suite has 193 tests.
+### Local runs
+
+Each run used `python scripts/run_tests.py --python <version>`, offline,
+from a checkout that contains this document. The suite has 215 tests.
 
 | Date | Platform | Python | Git | Result |
 | --- | --- | --- | --- | --- |
-| 2026-12-03 | Windows 10 22H2 (10.0.19045), x86-64, NTFS | CPython 3.11.9 | 2.56.1.windows.1 | 193 passed, 5 skipped as expected |
-| 2026-12-03 | Windows 10 22H2 (10.0.19045), x86-64, NTFS | CPython 3.14.10 | 2.56.1.windows.1 | 193 passed, 5 skipped as expected |
-| 2026-12-03 | Windows 10 22H2 (10.0.19045), x86-64, NTFS | CPython 3.15.2 | 2.56.1.windows.1 | 193 passed, 5 skipped as expected |
-| 2026-12-03 | Ubuntu 26.04.1 LTS on WSL 2, x86-64, tmpfs temporary directory | CPython 3.11.18 | 2.53.0 | 193 passed, 2 skipped as expected |
-| 2026-12-03 | Ubuntu 26.04.1 LTS on WSL 2, x86-64, tmpfs temporary directory | CPython 3.14.4 | 2.53.0 | 193 passed, 2 skipped as expected |
+| 2026-12-03 | Windows 10 22H2 (10.0.19045), x86-64, NTFS | CPython 3.11.9 | 2.56.1.windows.1 | 210 passed, 5 skipped as expected |
+| 2026-12-03 | Windows 10 22H2 (10.0.19045), x86-64, NTFS | CPython 3.14.10 | 2.56.1.windows.1 | 210 passed, 5 skipped as expected |
+| 2026-12-03 | Windows 10 22H2 (10.0.19045), x86-64, NTFS | CPython 3.15.2 | 2.56.1.windows.1 | 210 passed, 5 skipped as expected |
+| 2026-12-03 | Ubuntu 26.04.1 LTS on WSL 2, x86-64, tmpfs temporary directory | CPython 3.11.18 | 2.53.0 | 213 passed, 2 skipped as expected |
+| 2026-12-03 | Ubuntu 26.04.1 LTS on WSL 2, x86-64, tmpfs temporary directory | CPython 3.14.4 | 2.53.0 | 213 passed, 2 skipped as expected |
 
 The Windows runs had no symbolic link privilege, so the symbolic link
 tests ran only on Linux. On Linux the checkout was on the Windows drive and
 the test fixtures in the Linux temporary directory `/tmp`, a tmpfs.
+
+### Hosted matrix
+
+The [test matrix](ci.md#test-matrix) runs every supported combination of
+operating system and CPython release on each pull request and each push to
+`main`. Its job logs record the exact platform, Python, and Git versions
+and every skip. Record here the first run after the matrix changes, and any
+combination that cannot run, with its follow-up issue.
+
+No hosted run has been recorded yet.
 
 ### Not yet verified
 
@@ -257,15 +284,14 @@ but they are not validated:
 
 | Combination | Gap | Follow-up |
 | --- | --- | --- |
-| macOS, any supported Python | No macOS system was available. The case-insensitive file system and the `/private/var` temporary directory are handled but untested | Hosted test matrix, [#8] |
-| CPython 3.12 and 3.13, any platform | Not installed on the validation systems. The oldest and newest supported releases passed | Hosted test matrix, [#8] |
-| Windows with the symbolic link privilege | Symbolic link tests were skipped on Windows; junctions were tested | Hosted Windows runners run as administrators, [#8] |
-| Linux natively, outside WSL | WSL 2 runs a real Linux kernel, but a native installation was not used | Hosted Linux runners, [#8] |
+| macOS, any supported Python | No macOS system was available locally. The case-insensitive file system and the `/private/var` temporary directory are handled but untested | Hosted matrix, `macos-15` |
+| CPython 3.12 and 3.13, any platform | Not installed on the local validation systems | Hosted matrix |
+| Windows with the symbolic link privilege | Symbolic link tests were skipped locally on Windows; junctions were tested | Hosted matrix, `windows-2025`, if its account may create symbolic links |
+| Linux natively, outside WSL | WSL 2 runs a real Linux kernel, but a native installation was not used locally | Hosted matrix, `ubuntu-24.04` |
 
-Until the hosted matrix exists, record a new row in the
-[validation record](#validation-record) when the suite is run on another
-platform or Python version, and remove the matching gap.
+Remove a gap once the [hosted matrix](#hosted-matrix) records a passing
+run for it. Record a new local row when the suite is run on a platform or
+Python version that the matrix does not cover.
 
 [Developer Mode]: https://learn.microsoft.com/windows/apps/get-started/enable-your-device-for-development
-[#8]: https://github.com/OpenTLV/opentlv-workspace/issues/8
 [#9]: https://github.com/OpenTLV/opentlv-workspace/issues/9

@@ -1,0 +1,68 @@
+# SPDX-FileCopyrightText: 2026 Marek Cingel
+# SPDX-License-Identifier: MIT
+
+# Cross-platform test matrix. Runs the inventory check and the offline
+# workspace tests on Windows, Linux, and macOS with every supported CPython
+# release, with no contributor tools. The aggregate job `tests` is the stable
+# check name and fails unless every matrix job succeeded. See docs/ci.md.
+name: Tests
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels its older run. Runs for pushes to main
+# and manual runs are never cancelled, so each merge to main is checked.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  matrix:
+    name: test (${{ matrix.os }}, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      # Every combination reports its own result, even after a failure.
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+        python: ['3.11', '3.12', '3.13', '3.14', '3.15']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Check the repository inventory and editor workspace
+        run: python scripts/check_inventory.py
+      - name: Run the offline workspace tests and check the skips
+        run: python scripts/run_tests.py --python '${{ matrix.python }}'
+
+  tests:
+    name: tests
+    needs: matrix
+    # Run also when a matrix job failed, was cancelled, or was skipped, so
+    # that this check never passes or goes missing in those cases.
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every matrix job to succeed
+        env:
+          MATRIX_RESULT: ${{ needs.matrix.result }}
+        run: |
+          echo "Matrix result: $MATRIX_RESULT"
+          test "$MATRIX_RESULT" = success
