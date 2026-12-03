@@ -189,9 +189,12 @@ is done with the checkouts, whether it succeeded or failed. Read-only
 files, such as Git pack files on Windows, are removed as well, and links
 inside the directory are removed without following them. If the directory
 cannot be removed, for example because another process still holds a file
-in it, the error names it so that it can be removed by hand. The scenario
-writes nothing outside the temporary directory, so the host checkout and
-the developer checkouts are never touched.
+in it, the error names it so that it can be removed by hand. If integration
+itself failed, its error is kept and the directory is named in a note
+attached to it. Each checkout path must be new: if anything already exists
+at it, the repository is reported and no Git command runs there. The
+scenario writes nothing outside the temporary directory, so the host
+checkout and the developer checkouts are never touched.
 
 ## Ordering
 

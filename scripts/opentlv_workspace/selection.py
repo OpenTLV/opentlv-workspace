@@ -251,7 +251,9 @@ def remote_checkouts(
     stop the components that follow it. The directory and everything in it
     are removed when the ``with`` block ends, also on failure, so the
     checkouts must not be used after it. If the directory cannot be
-    removed, :class:`IntegrationError` names it.
+    removed, :class:`IntegrationError` names it. If the block raised, its
+    exception is raised unchanged, with a note that names the directory if
+    removal also failed.
     """
     try:
         created = tempfile.mkdtemp(prefix=TEMPORARY_PREFIX, dir=base)
@@ -278,21 +280,38 @@ def remote_checkouts(
                 for component in plan.components
             ),
         )
-    finally:
-        remove_tree(root)
+    except BaseException as error:
+        # The failure of the block stays the error that the caller sees. A
+        # cleanup failure is added to it as a note instead of replacing it.
+        try:
+            remove_tree(root)
+        except IntegrationError as cleanup:
+            error.add_note(str(cleanup))
+        raise
+    remove_tree(root)
 
 
 def checkout_pinned(component: Component, path: Path, git: Git) -> SelectedCheckout:
     """Check out the pinned commit of ``component`` into the new path ``path``.
 
-    ``path`` must be absolute and must not exist. Only the pinned commit is
-    fetched, without tags, and checked out detached, so no branch or other
-    revision is involved. The result is then inspected with the rules of an
-    existing checkout. Whatever is left at ``path`` after a failure is
-    removed with the temporary directory, not here.
+    ``path`` must be absolute and must not exist. If anything exists at
+    ``path``, including a link or a path that cannot be inspected, it is
+    reported and no Git command runs, so an existing checkout is never
+    changed. Only the pinned commit is fetched, without tags, and checked
+    out detached, so no branch or other revision is involved. The result is
+    then inspected with the rules of an existing checkout. Whatever is left
+    at ``path`` after a failure is removed with the temporary directory, not
+    here.
     """
     if not path.is_absolute():
         raise ValueError(f"the checkout path {path} is not absolute")
+    if _exists(path):
+        return _unusable(
+            component,
+            path,
+            "already exists and was not changed; the remote scenario checks "
+            "out only into a new path in its temporary directory",
+        )
     executable = git.executable
     revision = component.revision
     settings = (("core.hooksPath", str(path / ".git" / "hooks")), *_ISOLATION_CONFIG)
@@ -407,6 +426,18 @@ def _select_sibling(component: Component, parent: Path, git: Git) -> SelectedChe
             "remote scenario",
         )
     return _unusable(component, path, status.problem or "cannot be used")
+
+
+def _exists(path: Path) -> bool:
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        # A path that cannot be inspected is treated as present and never
+        # written to.
+        return True
+    return True
 
 
 def _remove_read_only(

@@ -29,6 +29,7 @@ from opentlv_workspace.selection import (
     IntegrationPlan,
     Scenario,
     Selection,
+    checkout_pinned,
     pair_pins,
     plan_integration,
     remote_checkouts,
@@ -624,6 +625,55 @@ class RemoteCheckoutsTest(_ScenarioTest):
         self.assertIn("cannot be removed: Permission denied", diagnostic.message)
         self.assertIn("remove it by hand", diagnostic.message)
         remove_tree(root)
+
+    def test_cleanup_failure_does_not_hide_the_failure_of_the_block(self) -> None:
+        error = PermissionError(13, "Permission denied")
+        with self.assertRaises(RuntimeError) as context:
+            with mock.patch("shutil.rmtree", side_effect=error):
+                with remote_checkouts(self.plan(), base=self.temporary) as selected:
+                    root = selected.directory
+                    raise RuntimeError("integration failed")
+        self.assertEqual(str(context.exception), "integration failed")
+        (note,) = context.exception.__notes__
+        self.assertIn(f"{TEMPORARY_SOURCE}: {root}: cannot be removed", note)
+        remove_tree(root)
+
+    def test_existing_path_is_never_used(self) -> None:
+        component = self.plan().components[1]
+        existing = make_checkout(
+            self.parent / "opentlv", origin=remote_url(OPENTLV, Transport.SSH)
+        )
+        write_text(existing / "untracked.txt", "keep\n")
+        file = self.parent / "file"
+        write_text(file, "keep\n")
+        empty = self.parent / "empty"
+        empty.mkdir()
+        before = snapshot(self.parent)
+        for path in (existing, file, empty):
+            with self.subTest(path.name):
+                with mock.patch.object(
+                    selection, "run_bounded", side_effect=AssertionError("ran Git")
+                ):
+                    checkout = checkout_pinned(component, path, self.git)
+                self.assertEqual(checkout.path, path)
+                assert checkout.problem is not None
+                self.assertIn("already exists and was not changed", checkout.problem)
+        self.assertEqual(snapshot(self.parent), before)
+
+    def test_path_that_cannot_be_inspected_is_never_used(self) -> None:
+        component = self.plan().components[1]
+        path = self.temporary / "opentlv"
+        error = PermissionError(13, "Permission denied")
+        with (
+            mock.patch("os.lstat", side_effect=error),
+            mock.patch.object(
+                selection, "run_bounded", side_effect=AssertionError("ran Git")
+            ),
+        ):
+            checkout = checkout_pinned(component, path, self.git)
+        assert checkout.problem is not None
+        self.assertIn("already exists", checkout.problem)
+        self.assertFalse(path.exists())
 
 
 class RemoveTreeTest(unittest.TestCase):
