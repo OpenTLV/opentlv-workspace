@@ -207,7 +207,7 @@ class VerifyCheckoutTest(unittest.TestCase):
     def test_counts_changed_and_untracked_paths(self) -> None:
         write_text(self.path / "README.md", "unstaged\n")
         write_text(self.path / "one.txt", "untracked\n")
-        write_text(self.path / "two.txt", "untracked\n")
+        write_text(self.path / " two words.txt", "untracked\n")
         self.assertRejected("1 changed tracked path and 2 untracked paths")
 
     def test_paths_hidden_from_git_status_are_rejected(self) -> None:
@@ -301,6 +301,26 @@ class VerifyCheckoutTest(unittest.TestCase):
                 "status",
                 completed(128),
                 "git status failed with exit status 128",
+            ),
+            "status output": (
+                "status",
+                completed(0, " M README.md\0garbage\0"),
+                "git status printed unexpected output",
+            ),
+            "status code": (
+                "status",
+                completed(0, "XY README.md\0"),
+                "git status printed unexpected output",
+            ),
+            "status without path": (
+                "status",
+                completed(0, "?? \0"),
+                "git status printed unexpected output",
+            ),
+            "status of an unchanged path": (
+                "status",
+                completed(0, "   README.md\0"),
+                "git status printed unexpected output",
             ),
             "timeout": (
                 "status",

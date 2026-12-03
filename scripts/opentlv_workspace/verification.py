@@ -53,6 +53,10 @@ READ_ONLY_OPTIONS = (
 
 _OBJECT_NAME = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
+# One entry of git status --porcelain=v1 -z without renames: two status
+# letters, a space, and the path, which may contain any character but NUL.
+_STATUS_ENTRY = re.compile(r"(?P<code>[ MTADRCU?!]{2}) (?P<path>.+)", re.DOTALL)
+
 _ALTERNATIVE = "use the remote scenario"
 
 
@@ -144,7 +148,11 @@ def _change_problem(path: Path, git: Path) -> str | None:
     entries = _entries(result.stdout)
     if not entries:
         return None
-    untracked = sum(1 for item in entries if item.startswith("?? "))
+    matches = [_STATUS_ENTRY.fullmatch(item) for item in entries]
+    codes = [match["code"] for match in matches if match and match["code"] != "  "]
+    if len(codes) != len(entries):
+        return "cannot be verified: git status printed unexpected output"
+    untracked = codes.count("??")
     changed = len(entries) - untracked
     found = " and ".join(
         part
