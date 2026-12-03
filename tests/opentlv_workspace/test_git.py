@@ -109,7 +109,7 @@ class FindGitTest(unittest.TestCase):
         expected = make_executable(directory / executable_name())
         self.assertEqual(find_git(search_path=f'"{directory}"'), expected)
 
-    @unittest.skipIf(sys.platform == "win32", "PATH quoting is Windows only")
+    @unittest.skipIf(sys.platform == "win32", "Windows strips quotes from PATH")
     def test_quoted_path_entry_is_not_absolute_elsewhere(self) -> None:
         make_executable(self.tmp / executable_name())
         with self.assertRaises(GitError):
