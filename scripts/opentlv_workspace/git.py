@@ -180,18 +180,44 @@ def clone_git(
     return _run(command, "clone", cwd=destination.parent)
 
 
+def run_bounded(
+    executable: Path, directory: Path, *args: str, timeout: float
+) -> subprocess.CompletedProcess[str]:
+    """Run a Git command in ``directory`` that must finish within ``timeout``.
+
+    The command runs as ``git -C <directory> <args>`` from an argument
+    vector, without a shell, with no input, with the variables in
+    :data:`REPOSITORY_ENVIRONMENT` removed, and with ``GIT_TERMINAL_PROMPT``
+    set to ``0``, so Git fails instead of asking for credentials. Unlike
+    :func:`query_git`, the command may change the repository, so use it
+    only for repositories that the caller created. A non-zero exit status
+    is returned, not raised. :class:`GitError` is raised if Git cannot be
+    started or does not finish within ``timeout`` seconds.
+    """
+    command = [str(executable), "-C", str(directory), *args]
+    return _run(
+        command,
+        args[0] if args else "",
+        timeout=timeout,
+        extra={"GIT_TERMINAL_PROMPT": "0"},
+    )
+
+
 def _run(
     command: list[str],
     name: str,
     *,
     timeout: float | None = None,
     cwd: Path | None = None,
+    extra: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     environment = {
         key: value
         for key, value in os.environ.items()
         if key.upper() not in REPOSITORY_ENVIRONMENT
     }
+    if extra is not None:
+        environment.update(extra)
     try:
         return subprocess.run(
             command,

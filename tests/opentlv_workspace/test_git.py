@@ -22,6 +22,7 @@ from opentlv_workspace.git import (
     git_version,
     parse_version,
     query_git,
+    run_bounded,
 )
 from tests.support import SYSTEM_GIT, make_executable
 
@@ -236,6 +237,9 @@ class QueryGitTest(unittest.TestCase):
         calls = {
             "query": lambda: query_git(Path("git"), Path("repo"), "remote"),
             "clone": lambda: clone_git(Path("git"), "url", destination),
+            "bounded": lambda: run_bounded(
+                Path("git"), Path("repo"), "fetch", timeout=5
+            ),
         }
         for name, call in calls.items():
             with self.subTest(name):
@@ -278,6 +282,49 @@ class QueryGitTest(unittest.TestCase):
         self.assertIn(
             "git rev-parse did not finish within 30 seconds", str(context.exception)
         )
+
+
+class RunBoundedTest(unittest.TestCase):
+    def test_runs_in_directory_without_prompt_and_with_time_limit(self) -> None:
+        completed = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+        variables = {"GIT_DIR": "elsewhere/.git", "GIT_TERMINAL_PROMPT": "1"}
+        with mock.patch.dict(os.environ, variables):
+            with mock.patch("subprocess.run", return_value=completed) as run:
+                result = run_bounded(
+                    Path("git"), Path("repo"), "fetch", "origin", timeout=42
+                )
+        self.assertIs(result, completed)
+        self.assertEqual(
+            run.call_args.args[0], ["git", "-C", "repo", "fetch", "origin"]
+        )
+        kwargs = run.call_args.kwargs
+        self.assertEqual(kwargs["timeout"], 42)
+        self.assertIs(kwargs["stdin"], subprocess.DEVNULL)
+        self.assertFalse(kwargs.get("shell", False))
+        self.assertNotIn("GIT_DIR", kwargs["env"])
+        self.assertEqual(kwargs["env"]["GIT_TERMINAL_PROMPT"], "0")
+
+    def test_failure_exit_status_is_returned(self) -> None:
+        completed = subprocess.CompletedProcess([], 128, stdout="", stderr="fatal")
+        with mock.patch("subprocess.run", return_value=completed):
+            result = run_bounded(Path("git"), Path("repo"), "fetch", timeout=5)
+        self.assertEqual(result.returncode, 128)
+
+    def test_timeout(self) -> None:
+        error = subprocess.TimeoutExpired(["git"], 600)
+        with mock.patch("subprocess.run", side_effect=error):
+            with self.assertRaises(GitError) as context:
+                run_bounded(Path("git"), Path("repo"), "fetch", timeout=600)
+        self.assertIn(
+            "git fetch did not finish within 600 seconds", str(context.exception)
+        )
+
+    def test_cannot_run(self) -> None:
+        error = FileNotFoundError(2, "No such file or directory")
+        with mock.patch("subprocess.run", side_effect=error):
+            with self.assertRaises(GitError) as context:
+                run_bounded(Path("git"), Path("repo"), "init", timeout=5)
+        self.assertIn("cannot run git: No such file", str(context.exception))
 
 
 if __name__ == "__main__":

@@ -9,8 +9,8 @@ SPDX-License-Identifier: MIT
 managed repository to a reviewed commit. Pinned integration builds and
 tests exactly these commits, so two runs from the same workspace revision
 use the same component sources. This document defines the file format, the
-rules that validation enforces, how the workspace revision is recorded, and
-how pins are reviewed and changed.
+rules that validation enforces, how the workspace revision is recorded,
+which checkouts integration uses, and how pins are reviewed and changed.
 
 The manifest is separate from developer bootstrap. Bootstrap prepares
 checkouts on whatever branch a contributor works on and never reads the
@@ -98,6 +98,100 @@ inventory, and the manifest that were used. It is recorded separately from
 the pins, when integration runs, and never written into the manifest. A
 commit cannot contain its own object name, and pinning an older workspace
 commit would describe a different run.
+
+## Checkout scenarios
+
+Pinned integration uses one checkout of each repository that the manifest
+pins, and of no other repository. It selects them in one of two scenarios.
+Both resolve the same repositories, in inventory order, with the same
+pinned revisions and the same layout, `<directory>/<inventory directory>`;
+they differ only in where the checkouts come from.
+
+| Scenario | Checkouts | What it changes |
+| --- | --- | --- |
+| Sibling | The existing checkouts next to the host checkout, where [bootstrap](bootstrap.md) places them | Nothing |
+| Remote | Fresh checkouts of the pinned commits in a new temporary directory | Only that directory, which is removed afterwards |
+
+The scenarios are implemented in `scripts/opentlv_workspace/selection.py`.
+The integration runner that uses them is still being built in [#9].
+
+### Sibling scenario
+
+The sibling scenario uses the contributor's checkouts as they are. Each
+path is inspected with the read-only rules for
+[existing checkouts](inventory.md#existing-checkouts): it must be a real
+directory, the root of a Git checkout, and have an `origin` remote that
+identifies the repository. Inspection runs only `git rev-parse`,
+`git remote`, and `git remote get-url`. The scenario never fetches, pulls,
+resets, checks out, cleans, or clones, so each checkout keeps its branch,
+index, work tree, and uncommitted changes, also when selection fails.
+
+- A missing checkout is reported, never cloned. Create it with bootstrap,
+  or use the remote scenario.
+- A path that is not a usable checkout is reported with the same message
+  as in bootstrap.
+- Directories next to the host checkout that the inventory does not list
+  are ignored.
+
+Selection does not move a checkout to its pinned revision. Checking that
+each checkout is at the pinned revision and has no uncommitted changes is
+the next step of [#9]; a checkout that does not match fails integration
+and is not changed.
+
+### Remote scenario
+
+The remote scenario creates a new directory named
+`opentlv-integration-<random suffix>` in the system temporary directory,
+or in a directory that the caller chooses, and checks out each pinned
+commit into `<temporary directory>/<inventory directory>`. For each
+repository, in inventory order, it runs:
+
+1. `git init` with an empty template, so that no template files or hooks
+   are copied into the new repository.
+2. `git config` for the isolation settings: `core.hooksPath` names the
+   repository's own hooks directory, which is never created, and automatic
+   maintenance, garbage collection, the file system monitor, and submodule
+   recursion are turned off. The same settings are also passed with `-c`
+   to every command, including `git init`, so no hook or background
+   process from the user or system configuration runs for the checkout.
+3. `git remote add origin <url>`, with the URL that the
+   [repository identity](inventory.md#repository-identity) gives for the
+   chosen transport, HTTPS by default.
+4. `git fetch --depth=1 --no-tags --no-recurse-submodules origin <revision>`,
+   which downloads only the pinned commit and its tree. The server must
+   allow fetching a commit by its SHA. GitHub allows it for every commit
+   reachable from a branch, which the [pin review](#reviewing-and-changing-pins)
+   requires.
+5. `git checkout --detach <revision>`, so that no branch is created and
+   `HEAD` is the pinned commit.
+
+The result is then inspected with the rules of the sibling scenario. A
+failure is reported for its repository and does not stop the repositories
+that follow it.
+
+Every command runs from an argument vector, with no input, with
+`GIT_TERMINAL_PROMPT=0` so that Git fails instead of asking for
+credentials, without the variables that point Git at another repository,
+and within a time limit:
+
+| Commands | Time limit |
+| --- | --- |
+| `git init`, `git config`, `git remote add` | 30 seconds |
+| `git fetch` | 600 seconds |
+| `git checkout` | 300 seconds |
+
+A failed command is reported by its name and exit status, and a command
+that exceeds its limit by the limit. Neither message repeats the output of
+Git, which can contain credentials.
+
+The temporary directory and everything in it are removed when integration
+is done with the checkouts, whether it succeeded or failed. Read-only
+files, such as Git pack files on Windows, are removed as well, and links
+inside the directory are removed without following them. If the directory
+cannot be removed, for example because another process still holds a file
+in it, the error names it so that it can be removed by hand. The scenario
+writes nothing outside the temporary directory, so the host checkout and
+the developer checkouts are never touched.
 
 ## Ordering
 
