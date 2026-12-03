@@ -175,9 +175,13 @@ The integration runner and its reports do not exist yet. They are
 implemented in [#9], *Implement pinned repository integration*, and their
 tests are added in the same pull requests as the code, not in advance.
 The suite contains no placeholders for them. The manifest and pin
-validation is implemented, and `tests/opentlv_workspace/test_manifest.py`
-covers the first row of the table below with offline positive and negative
-manifests.
+validation and the checkout scenarios are implemented.
+`tests/opentlv_workspace/test_manifest.py` covers the first row of the
+table below with offline positive and negative manifests, and
+`tests/opentlv_workspace/test_selection.py` covers the second row. It also
+covers the non-destructive behavior of selection: it takes snapshots of
+developer checkouts and remotes, and checks that hooks from the user
+configuration do not run and that temporary checkouts are removed.
 
 The work in [#9] owns these tests and must cover at least:
 
@@ -191,7 +195,7 @@ The work in [#9] owns these tests and must cover at least:
 
 These tests follow the [fixture conventions](#fixture-conventions): pinned
 revisions are commits of fixture repositories created with
-`make_checkout()` and `make_remote()`, and remote checkouts are cloned from
+`make_checkout()` and `make_remote()`, and remote checkouts are fetched from
 local bare repositories. They never fetch the real OpenTLV repositories,
 so the suite stays offline. Validating the real pins against GitHub
 belongs to a CI workflow, not to the unit test suite.
@@ -231,6 +235,7 @@ The tests and the code under test handle these platform differences:
 | Symbolic links | A checkout path that is a symbolic link is reported as an alias | `test_checkouts.py`. On Windows the test runs only if the account may create symbolic links |
 | Junctions | A Windows directory junction is reported as an alias | `test_checkouts.py`, on Windows only |
 | Case-insensitive file systems | A checkout whose name differs from the inventory only in case is reported as a conflict where the file system finds it, and as missing where it does not | `test_checkouts.py` checks whichever applies. The default file systems of Windows and macOS are case-insensitive; Linux file systems are usually case-sensitive |
+| Removing temporary checkouts | Git writes pack files read-only, which Windows refuses to delete until they are made writable. Links inside the directory are removed without following them | `test_selection.py`. The link test uses a symbolic link, or a directory junction on Windows without the symbolic link privilege |
 | Temporary directory aliases | On macOS, the temporary directory is under `/var`, a symbolic link to `/private/var`. Tests resolve their temporary directory before use, so it is not mistaken for an alias | Every test that inspects checkouts |
 | Line endings and encoding | Fixtures are written as UTF-8 with LF line endings, and Git output is read as UTF-8 | `tests/support.py` |
 | Fake SSH command and Git hook | Both run through Git, which on Windows uses its bundled shell, so the same fixtures work on every platform | `test_bootstrap.py`, `test_support.py` |
