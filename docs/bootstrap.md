@@ -155,8 +155,10 @@ your work:
   branch do not matter, so a dirty checkout of the right repository is
   valid.
 - It inspects every path before it clones anything. If any path conflicts,
-  it clones nothing, so a run never leaves a partly prepared workspace
-  that you have to fix anyway.
+  it clones nothing, so a conflict found during that inspection never
+  leaves a partly prepared workspace. A clone that fails later does not
+  stop the others, so the repositories that cloned successfully stay in
+  place, and the next run clones only what is still missing.
 - It clones only into a path where nothing exists, checks again just
   before cloning, and verifies the new checkout afterwards.
 - Its messages never repeat Git's output or credentials from a remote URL.
