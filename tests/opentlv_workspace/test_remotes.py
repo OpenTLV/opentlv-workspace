@@ -79,6 +79,10 @@ class RemoteUrlTest(unittest.TestCase):
         for transport in Transport:
             self.assertNotIn("checkout-dir", remote_url(REPOSITORY, transport))
 
+    def test_unsupported_transport_is_rejected(self) -> None:
+        with self.assertRaises(ValueError):
+            remote_url(REPOSITORY, "ftp")  # type: ignore[arg-type]
+
     def test_transport_values(self) -> None:
         self.assertEqual([item.value for item in Transport], ["https", "ssh"])
         self.assertIs(DEFAULT_TRANSPORT, Transport.HTTPS)
@@ -267,6 +271,23 @@ class RedactRemoteTest(unittest.TestCase):
         ):
             with self.subTest(remote=remote):
                 self.assertEqual(redact_remote(remote), remote)
+
+    def test_only_the_lowercase_ssh_user_git_is_kept(self) -> None:
+        cases = {
+            "SSH://git@github.com/OpenTLV/opentlv.git": (
+                "SSH://git@github.com/OpenTLV/opentlv.git"
+            ),
+            "https://git@github.com/OpenTLV/opentlv.git": (
+                "https://***@github.com/OpenTLV/opentlv.git"
+            ),
+            "ssh://Git@github.com/OpenTLV/opentlv.git": (
+                "ssh://***@github.com/OpenTLV/opentlv.git"
+            ),
+            "Git@github.com:OpenTLV/opentlv.git": "***@github.com:OpenTLV/opentlv.git",
+        }
+        for remote, expected in cases.items():
+            with self.subTest(remote=remote):
+                self.assertEqual(redact_remote(remote), expected)
 
     def test_ignores_surrounding_white_space(self) -> None:
         self.assertEqual(

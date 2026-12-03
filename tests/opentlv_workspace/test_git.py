@@ -13,7 +13,9 @@ from pathlib import Path
 from unittest import mock
 
 from opentlv_workspace.git import (
+    REPOSITORY_ENVIRONMENT,
     GitError,
+    clone_git,
     discover_git,
     executable_name,
     find_git,
@@ -100,6 +102,28 @@ class FindGitTest(unittest.TestCase):
         with contextlib.chdir(self.tmp):
             self.assertEqual(find_git(Path("custom-git")), path)
 
+    @unittest.skipUnless(sys.platform == "win32", "PATH quoting is Windows only")
+    def test_quoted_path_entry_on_windows(self) -> None:
+        directory = self.tmp / "Program Files" / "Git" / "cmd"
+        directory.mkdir(parents=True)
+        expected = make_executable(directory / executable_name())
+        self.assertEqual(find_git(search_path=f'"{directory}"'), expected)
+
+    @unittest.skipIf(sys.platform == "win32", "PATH quoting is Windows only")
+    def test_quoted_path_entry_is_not_absolute_elsewhere(self) -> None:
+        make_executable(self.tmp / executable_name())
+        with self.assertRaises(GitError):
+            find_git(search_path=f'"{self.tmp}"')
+
+    @unittest.skipIf(sys.platform == "win32", "Windows has no execute permission bit")
+    def test_explicit_path_without_execute_permission(self) -> None:
+        path = self.tmp / "custom-git"
+        path.write_text("", encoding="utf-8")
+        path.chmod(0o644)
+        with self.assertRaises(GitError) as context:
+            find_git(path)
+        self.assertIn("is not executable", str(context.exception))
+
     def test_explicit_path_problems(self) -> None:
         cases = {
             self.tmp / "missing": "does not exist",
@@ -135,6 +159,18 @@ class GitVersionTest(unittest.TestCase):
         self.assertIn(
             "failed with exit status 3: fatal: broken", str(context.exception)
         )
+
+    def test_failure_detail_falls_back_to_standard_output(self) -> None:
+        cases = {
+            "usage: git\n": "failed with exit status 1: usage: git",
+            "": "failed with exit status 1",
+        }
+        for stdout, expected in cases.items():
+            with self.subTest(stdout=stdout):
+                with self.assertRaises(GitError) as context:
+                    self.run_with(returncode=1, stdout=stdout)
+                message = str(context.exception)
+                self.assertTrue(message.endswith(expected), message)
 
     def test_unexpected_output(self) -> None:
         with self.assertRaises(GitError) as context:
@@ -191,6 +227,35 @@ class QueryGitTest(unittest.TestCase):
         self.assertNotIn("GIT_WORK_TREE", kwargs["env"])
         self.assertNotIn("GIT_CEILING_DIRECTORIES", kwargs["env"])
         self.assertEqual(kwargs["env"]["GIT_TERMINAL_PROMPT"], "0")
+
+    def test_every_repository_variable_is_removed(self) -> None:
+        completed = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+        kept = {"GIT_SSH_COMMAND": "ssh", "GIT_CONFIG_GLOBAL": "config"}
+        variables = {name: "elsewhere" for name in REPOSITORY_ENVIRONMENT}
+        destination = Path(os.path.abspath("parent")) / "opentlv"
+        calls = {
+            "query": lambda: query_git(Path("git"), Path("repo"), "remote"),
+            "clone": lambda: clone_git(Path("git"), "url", destination),
+        }
+        for name, call in calls.items():
+            with self.subTest(name):
+                with mock.patch.dict(os.environ, {**variables, **kept}):
+                    with mock.patch("subprocess.run", return_value=completed) as run:
+                        call()
+                env = run.call_args.kwargs["env"]
+                self.assertEqual(REPOSITORY_ENVIRONMENT & env.keys(), set())
+                for key, value in kept.items():
+                    self.assertEqual(env[key], value)
+
+    def test_clone_has_no_time_limit_and_runs_from_the_parent(self) -> None:
+        completed = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+        destination = Path(os.path.abspath("parent")) / "opentlv"
+        with mock.patch("subprocess.run", return_value=completed) as run:
+            self.assertIs(clone_git(Path("git"), "url", destination), completed)
+        kwargs = run.call_args.kwargs
+        self.assertIsNone(kwargs["timeout"])
+        self.assertEqual(kwargs["cwd"], destination.parent)
+        self.assertIs(kwargs["stdin"], subprocess.DEVNULL)
 
     def test_failure_exit_status_is_returned(self) -> None:
         completed = subprocess.CompletedProcess([], 128, stdout="", stderr="fatal")

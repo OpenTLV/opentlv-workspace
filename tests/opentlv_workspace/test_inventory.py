@@ -87,6 +87,12 @@ class InventoryFileTest(unittest.TestCase):
             ],
         )
 
+    def test_unreadable_file(self) -> None:
+        self.path.mkdir()
+        found = messages(read_inventory(self.path, source=INVENTORY_FILE))
+        self.assertEqual(len(found), 1, found)
+        self.assertTrue(found[0].startswith(PREFIX + "cannot read the file: "), found)
+
     def test_invalid_toml(self) -> None:
         result = self.read("version = 1\n[[repositories]\n")
         self.assertProblems(result, PREFIX + "invalid TOML:", "line 2")
@@ -116,12 +122,19 @@ class TopLevelTest(unittest.TestCase):
         self.assertEqual(messages(result), [PREFIX + "missing required key 'version'"])
 
     def test_version_must_be_integer(self) -> None:
-        for version in (True, "1", 1.0):
+        # A list, because True and 1.0 are equal as dictionary keys.
+        cases = [
+            (True, "the boolean true"),
+            ("1", "the string '1'"),
+            (1.0, "float 1.0"),
+        ]
+        for version, found in cases:
             with self.subTest(version=version):
                 data = {"version": version, "repositories": [entry()]}
-                found = messages(validate_inventory(data))
-                self.assertEqual(len(found), 1)
-                self.assertTrue(found[0].startswith(PREFIX + "version: must be an "))
+                self.assertEqual(
+                    messages(validate_inventory(data)),
+                    [PREFIX + f"version: must be an integer, found {found}"],
+                )
 
     def test_unsupported_version_stops_validation(self) -> None:
         data = {"version": 2, "repositories": [{"url": "x"}]}
@@ -184,12 +197,24 @@ class EntryTest(unittest.TestCase):
         )
 
     def test_values_must_be_non_empty_strings(self) -> None:
-        cases = {"host": "", "owner": 5, "name": ["a"], "directory": True}
-        for key, value in cases.items():
+        cases = {
+            "host": ("", "an empty string"),
+            "owner": (5, "int 5"),
+            "name": (["a"], "an array"),
+            "directory": (True, "the boolean true"),
+        }
+        for key, (value, found) in cases.items():
             with self.subTest(key=key):
-                self.assertRejected(
-                    entry(**{key: value}), f"entry 1: {key}: must be a non-empty string"
+                self.assertEqual(
+                    problems(entry(**{key: value})),
+                    [
+                        PREFIX + f"entry 1: {key}: must be a non-empty string, "
+                        f"found {found}"
+                    ],
                 )
+        self.assertRejected(
+            entry(owner={"a": "b"}), "owner: must be a non-empty string, found a table"
+        )
 
     def test_host(self) -> None:
         hosts = (
@@ -205,6 +230,19 @@ class EntryTest(unittest.TestCase):
             with self.subTest(host=host):
                 self.assertRejected(entry(host=host), "is not a lowercase DNS host")
         self.assertEqual(problems(entry(host="git.example-host.org")), [])
+
+    def test_host_length_limits(self) -> None:
+        label = "a" * 63
+        accepted = (f"{label}.com", ".".join([label, label, label, "a" * 61]))
+        rejected = (f"{'a' * 64}.com", ".".join([label, label, label, label]))
+        self.assertEqual(len(accepted[1]), 253)
+        self.assertEqual(len(rejected[1]), 255)
+        for host in accepted:
+            with self.subTest(host=host):
+                self.assertEqual(problems(entry(host=host)), [])
+        for host in rejected:
+            with self.subTest(host=host):
+                self.assertRejected(entry(host=host), "is not a lowercase DNS host")
 
     def test_owner(self) -> None:
         for owner in ("-OpenTLV", "OpenTLV-", "Open_TLV", "Open.TLV", "Öpen"):
@@ -312,6 +350,17 @@ class EntryTest(unittest.TestCase):
                 PREFIX + "entry 2 (github.com/opentlv/A): is out of order; sort "
                 "entries by host, owner, and name, ignoring case: "
                 "github.com/opentlv/A, github.com/OpenTLV/b"
+            ],
+        )
+
+    def test_order_is_reported_once_with_the_expected_order(self) -> None:
+        entries = [entry(name=name, directory=name) for name in ("c", "b", "a")]
+        self.assertEqual(
+            problems(*entries),
+            [
+                PREFIX + "entry 2 (github.com/OpenTLV/b): is out of order; sort "
+                "entries by host, owner, and name, ignoring case: "
+                "github.com/OpenTLV/a, github.com/OpenTLV/b, github.com/OpenTLV/c"
             ],
         )
 

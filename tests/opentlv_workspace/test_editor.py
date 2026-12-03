@@ -95,6 +95,18 @@ class FileTest(unittest.TestCase):
             [PREFIX + "duplicate JSON key 'folders'"],
         )
 
+    def test_duplicate_keys_in_a_root_are_rejected(self) -> None:
+        self.assertEqual(
+            self.check('{"folders": [{"name": "a", "name": "b", "path": "."}]}'),
+            [PREFIX + "duplicate JSON key 'name'"],
+        )
+
+    def test_unreadable_file(self) -> None:
+        self.path.mkdir()
+        found = self.check(None)
+        self.assertEqual(len(found), 1, found)
+        self.assertTrue(found[0].startswith(PREFIX + "cannot read the file: "), found)
+
 
 class StructureTest(unittest.TestCase):
     def test_top_level_must_be_object(self) -> None:
@@ -142,6 +154,19 @@ class StructureTest(unittest.TestCase):
 
 
 class RootDriftTest(unittest.TestCase):
+    def test_empty_folders_lists_every_missing_root(self) -> None:
+        self.assertEqual(
+            problems({"folders": []}),
+            [
+                PREFIX + "folders: missing the host root "
+                "{'name': 'opentlv-workspace', 'path': '.'}",
+                PREFIX + "folders: missing the managed root "
+                "{'name': '.github', 'path': '../.github'}",
+                PREFIX + "folders: missing the managed root "
+                "{'name': 'opentlv', 'path': '../opentlv'}",
+            ],
+        )
+
     def test_missing_managed_root(self) -> None:
         self.assertEqual(
             problems({"folders": [HOST, OPENTLV]}),
