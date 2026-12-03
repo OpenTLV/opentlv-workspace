@@ -58,8 +58,10 @@ following on 2026-11-27.
   and an up-to-date branch under the [governance baseline].
 
 The `PR` workflow reports the `quality` check on pull requests, and the
-`Main` workflow reports the `smoke` check on pushes to `main`. See
-[continuous integration](ci.md). Neither check is required yet. Record the
+`Main` workflow reports the `smoke` check on pushes to `main`. The `Tests`
+and `Workflow analyzers` workflows report the `tests` and
+`workflow-analyzers` checks on both. See
+[continuous integration](ci.md). No check is required yet. Record the
 verified check names and app ID here when the required checks are activated.
 
 On 2026-11-27, every commit on `main` had a verified signature, including

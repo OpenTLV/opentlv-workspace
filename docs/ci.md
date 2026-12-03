@@ -17,9 +17,10 @@ clone, build, or test a managed repository.
 | PR | `.github/workflows/pr.yml` | Pull requests targeting `main`, manual dispatch | `quality` | Installs the hash-locked contributor tools, runs `pip check`, and runs every pre-commit hook on all files |
 | Main | `.github/workflows/main.yml` | Pushes to `main`, manual dispatch | `smoke` | Runs the inventory check and the offline workspace tests with no contributor tools |
 | Tests | `.github/workflows/tests.yml` | Pull requests targeting `main`, pushes to `main`, manual dispatch | `tests` | Runs the inventory check and the offline workspace tests on Windows, Linux, and macOS with every supported CPython release, and fails on an unexpected skip |
+| Workflow analyzers | `.github/workflows/workflow-analyzers.yml` | Pull requests targeting `main`, pushes to `main`, manual dispatch | `workflow-analyzers` | Checks every workflow with actionlint and zizmor |
 
-The `quality` and `smoke` jobs run on GitHub-hosted Ubuntu 24.04 x86-64
-runners with CPython 3.11, the [supported minimum](layout.md#python-support).
+The `quality`, `smoke`, and `workflow-analyzers` jobs run on GitHub-hosted
+Ubuntu 24.04 x86-64 runners with CPython 3.11, the [supported minimum](layout.md#python-support).
 The `Tests` matrix is described in [test matrix](#test-matrix).
 
 ### PR quality
@@ -95,9 +96,88 @@ python scripts/run_tests.py --python <version>
 - **All results.** `fail-fast` is off, so one failing combination does not
   cancel the others, and every combination reports its own result.
 
+### Workflow analyzers
+
+The `workflow-analyzers` job checks every `.yml` and `.yaml` file in
+`.github/workflows` with two pinned analyzers:
+
+| Tool | Version | Installation | Checks |
+| --- | --- | --- | --- |
+| [actionlint] | 1.7.12 | Release archive for Linux x86-64, verified against a SHA-256 hash in the workflow | Workflow syntax, expressions and their types, action inputs, job dependencies, and untrusted input in `run` scripts |
+| [zizmor] | 1.32.0 | Wheel from `requirements-actions.txt`, installed with `--require-hashes` | Security issues such as template injection, credential persistence, excessive permissions, unpinned actions, and dangerous triggers |
+
+The job runs:
+
+```sh
+actionlint -shellcheck= -pyflakes=
+zizmor --offline --strict-collection --collect=workflows .
+```
+
+- **actionlint.** The optional ShellCheck and Pyflakes integrations are
+  disabled, so the result does not depend on tools preinstalled on the
+  runner. Every other check stays enabled. The archive is downloaded from a
+  fixed release URL, and the job fails before running it if its hash differs.
+- **zizmor offline.** Pull requests and manual runs use offline mode, so a
+  pull request run makes no GitHub API calls and needs no token.
+  `--strict-collection` fails the run when a workflow cannot be parsed.
+- **zizmor online.** Pushes to `main` run zizmor without `--offline`. The
+  online step receives the job's read-only `GITHUB_TOKEN` as `GH_TOKEN` and
+  also runs the audits that query GitHub, such as `impostor-commit`, which
+  rejects a pinned commit that is not part of the action's repository, and
+  `ref-version-mismatch`, which rejects a version comment that does not
+  match the pinned commit.
+- **Thresholds.** zizmor fails on any finding at its default persona and
+  severity. No `--exit-codes`, `--min-severity`, or `--min-confidence`
+  option, configuration file, or `continue-on-error` weakens either tool.
+- **Separate tools.** `requirements-actions.txt` is separate from the
+  contributor lock and is not installed by the `quality` job. zizmor has no
+  Python dependencies, and the file lists the hashes of every published
+  wheel of the pinned release, so it installs on Linux, Windows, and macOS.
+
+#### Suppressions
+
+There are no suppressions. Fix a finding instead of suppressing it. If an
+exception is unavoidable, use an inline `# zizmor: ignore[<rule>]` comment
+on the affected line, never a configuration file or a whole-rule ignore.
+Record the security rationale next to the comment and in this section, and
+describe the remaining risk in the pull request.
+
+#### Running the analyzers locally
+
+Install zizmor into the activated contributor virtual environment, then run
+it from the repository root:
+
+```sh
+python -m pip install --require-hashes --only-binary=:all: -r requirements-actions.txt
+zizmor --offline --strict-collection --collect=workflows .
+```
+
+For actionlint on Linux x86-64, run the commands of the `Install actionlint`
+and `Check workflow correctness` steps in
+`.github/workflows/workflow-analyzers.yml`. On other platforms, download
+the archive for the platform from the same [actionlint release], compare
+its SHA-256 hash with `actionlint_1.7.12_checksums.txt` from that release,
+and run `actionlint -shellcheck= -pyflakes=` from the repository root. The
+`.cache/` directory is ignored by Git.
+
+#### Updating the analyzers
+
+- **actionlint.** Review the release notes. Update the version in the
+  archive URL and the SHA-256 hash in the workflow together, taking the hash
+  from the release's checksums file. Never install with a mutable installer
+  script or trust only a checksum downloaded in the same CI run.
+- **zizmor.** Review the release notes. Update the version and replace every
+  hash in `requirements-actions.txt` with the wheel hashes that the
+  [PyPI JSON API] reports for the new release. Keep the installation
+  binary-only and hash-checked, and review any new dependency before adding
+  it.
+
+Run both analyzers on every workflow after an update, review new findings,
+and update the versions in this document.
+
 ## Check names
 
-The job names `quality`, `smoke`, and `tests` are the check names that
+The job names `quality`, `smoke`, `tests`, and `workflow-analyzers` are the check names that
 GitHub reports. Keep them stable: renaming a job changes the check name and
 breaks any ruleset that requires it. The matrix job names change with the
 matrix, so a ruleset requires the aggregate `tests` check, never a single
@@ -119,6 +199,11 @@ A failing check fails its job, and a failing job fails the workflow run:
   `scripts/run_tests.py` exits with a non-zero status when a test fails or
   errors, a module cannot be imported, no test runs, a skip is unexpected,
   Git is missing, or the interpreter is not the requested release.
+- `sha256sum --check --strict` exits with a non-zero status when the
+  actionlint archive does not match the pinned hash. actionlint exits with a
+  non-zero status when it reports an error or cannot parse a workflow, and
+  zizmor when it reports a finding or, with `--strict-collection`, cannot
+  collect a workflow.
 - The aggregate `tests` job depends on every matrix job and runs with
   `if: always()`. It succeeds only if the matrix result is `success`, so a
   failed, cancelled, timed-out, or skipped combination fails the `tests`
@@ -128,15 +213,16 @@ A failing check fails its job, and a failing job fails the workflow run:
 
 | Control | Setting |
 | --- | --- |
-| Token permissions | `contents: read` at the workflow level; no job requests more, and no job uses OIDC or secrets |
+| Token permissions | `contents: read` at the workflow level; no job requests more, and no job uses OIDC or secrets. Only the online zizmor step receives the read-only `GITHUB_TOKEN`, as `GH_TOKEN`, and it runs only for pushes to `main` |
 | Checkout credentials | `persist-credentials: false`, so later steps cannot use the token |
 | Checked-out commit | `ref: ${{ github.sha }}`, the exact commit that triggered the run |
 | Action pins | `actions/checkout` and `actions/setup-python` pinned to full commit SHAs, with the release tag in a comment |
-| Untrusted input | No pull request title, body, branch name, or other event value is expanded into a shell command |
+| Untrusted input | No pull request title, body, branch name, or other event value is expanded into a shell command. Matrix values reach `run` scripts through environment variables |
 | Triggers | `pull_request` runs contributor code without secrets or write access; `pull_request_target` and `workflow_run` are not used |
-| Timeouts | Ten minutes per `quality` and `smoke` job, 15 minutes per matrix combination, and five minutes for the aggregate `tests` job |
-| Concurrency | A new push to a pull request cancels the older PR and Tests runs. Runs for pushes to `main` are never cancelled, so every commit merged to `main` is checked |
+| Timeouts | Ten minutes per `quality`, `smoke`, and `workflow-analyzers` job, 15 minutes per matrix combination, and five minutes for the aggregate `tests` job |
+| Concurrency | A new push to a pull request cancels the older PR, Tests, and Workflow analyzers runs. Runs for pushes to `main` are never cancelled, so every commit merged to `main` is checked |
 | Runners and caches | GitHub-hosted ephemeral runners, no dependency cache, and no artifacts shared between jobs |
+| Analysis | Every workflow passes actionlint and zizmor; see [workflow analyzers](#workflow-analyzers) |
 
 Keep these controls when changing a workflow. Never expose secrets or a
 token with write access to a job that runs pull request code.
@@ -168,12 +254,16 @@ run is not a CI result. Report it as local validation in the pull request.
 - The matrix covers one runner image per operating system: Windows Server
   2025 and Ubuntu 24.04 on x86-64, and macOS 15 on arm64. Other
   architectures and operating system versions are not run in CI.
-- Workflow security analyzers (actionlint and zizmor) are tracked in
-  [#52], and CodeQL and Dependabot in [#53].
+- actionlint runs without ShellCheck and Pyflakes, so `run` scripts are
+  not checked for shell or Python errors.
+- CodeQL and Dependabot are tracked in [#53].
 - Activating the required checks for `main` is tracked in [#54].
 - Integration and release workflows are outside the scope of these
   workflows.
 
-[#52]: https://github.com/OpenTLV/opentlv-workspace/issues/52
 [#53]: https://github.com/OpenTLV/opentlv-workspace/issues/53
 [#54]: https://github.com/OpenTLV/opentlv-workspace/issues/54
+[actionlint]: https://github.com/rhysd/actionlint
+[actionlint release]: https://github.com/rhysd/actionlint/releases/tag/v1.7.12
+[zizmor]: https://docs.zizmor.sh/
+[PyPI JSON API]: https://pypi.org/pypi/zizmor/json

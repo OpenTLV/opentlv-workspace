@@ -199,7 +199,7 @@ work, so the file is usable with only the host checked out.
 | [Managed repository inventory](inventory.md) | The authoritative list of managed repositories, its format, and how to change it |
 | [Workspace testing](testing.md) | Running the tests, test layout, fixture conventions, coverage expectations, integration test ownership, platform assumptions, expected skips, and validated platforms |
 | [Contributor tooling](tooling.md) | Pinned tools, every pre-commit hook, CI commands, and how to update the pins |
-| [Continuous integration](ci.md) | The PR and Main workflows, their check names, failure propagation, security controls, and action pins |
+| [Continuous integration](ci.md) | The PR, Main, Tests, and Workflow analyzers workflows, their check names, failure propagation, security controls, analyzer and action pins, and suppression rules |
 | [Licensing metadata](licensing.md) | SPDX file headers, `REUSE.toml`, and third-party material |
 | [Repository governance](governance.md) | Inherited community policies, merge rules, and verified GitHub settings |
 
