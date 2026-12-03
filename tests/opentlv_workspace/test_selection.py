@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from opentlv_workspace import checkouts, selection
+from opentlv_workspace import checkouts, selection, verification
 from opentlv_workspace.bootstrap import GIT_SOURCE, Target
 from opentlv_workspace.checkouts import CheckoutState, CheckoutStatus
 from opentlv_workspace.git import Git, GitError, query_git, run_bounded
@@ -321,26 +321,62 @@ class SelectSiblingsTest(_ScenarioTest):
         write_text(work / "untracked.txt", "untracked\n")
         write_text(work / ".git" / "info" / "exclude", "*.log\n")
         write_text(work / "ignored.log", "ignored\n")
+        # A checkout at the pin with only untracked files runs every check.
+        write_text(paths[".github"] / "untracked.txt", "untracked\n")
         self.push("opentlv", "newer upstream commit\n")
         before = snapshot(self.base)
         commands: list[tuple[str, ...]] = []
 
-        def record(git: Path, directory: Path, *args: str) -> object:
+        def record(
+            git: Path, directory: Path, *args: str, options: tuple[str, ...] = ()
+        ) -> object:
             commands.append(args[:3] if args[0] == "remote" else args[:1])
-            return query_git(git, directory, *args)
+            return query_git(git, directory, *args, options=options)
 
         with (
             mock.patch.object(checkouts, "query_git", side_effect=record),
+            mock.patch.object(verification, "query_git", side_effect=record),
             mock.patch.object(
                 selection, "run_bounded", side_effect=AssertionError("ran Git")
             ),
         ):
             selected = select_siblings(self.plan())
-        self.assertTrue(selected.valid, selected.diagnostics)
+        self.assertProblem(selected, ".github", "has uncommitted changes")
+        self.assertProblem(selected, "opentlv", "not at the pinned commit")
         self.assertEqual(snapshot(self.base), before)
-        self.assertTrue(commands)
-        for command in commands:
-            self.assertIn(command, READ_ONLY_COMMANDS)
+        self.assertEqual(
+            set(commands),
+            READ_ONLY_COMMANDS | {("ls-files",), ("status",)},
+        )
+
+    def test_checkout_at_another_revision_is_rejected_unchanged(self) -> None:
+        paths = self.make_siblings()
+        newer = self.push("opentlv", "newer\n")
+        run_git("pull", "--quiet", "--ff-only", cwd=paths["opentlv"])
+        before = snapshot(self.base)
+        selected = select_siblings(self.plan())
+        self.assertProblem(
+            selected,
+            "opentlv",
+            f"is at {newer}, not at the pinned commit {self.revisions['opentlv']}",
+        )
+        self.assertIsNone(selected.checkouts[0].problem)
+        self.assertEqual(head(paths["opentlv"]), newer)
+        self.assertEqual(snapshot(self.base), before)
+
+    def test_dirty_checkout_is_rejected_unchanged(self) -> None:
+        paths = self.make_siblings()
+        write_text(paths["opentlv"] / "README.md", "unstaged\n")
+        write_text(paths["opentlv"] / "untracked.txt", "untracked\n")
+        before = snapshot(self.base)
+        selected = select_siblings(self.plan())
+        self.assertProblem(
+            selected,
+            "opentlv",
+            "has uncommitted changes: 1 changed tracked path and 1 untracked path",
+        )
+        self.assertIsNone(selected.checkouts[0].problem)
+        self.assertEqual(snapshot(self.base), before)
 
     def test_missing_checkout_is_reported_and_never_cloned(self) -> None:
         paths = self.make_siblings()
@@ -555,10 +591,10 @@ class RemoteCheckoutsTest(_ScenarioTest):
         self.assertEqual(os.listdir(self.temporary), [])
 
     def test_failed_verification_is_reported(self) -> None:
-        def conflict(target: Target, git: Path) -> CheckoutStatus:
+        def conflict(target: Target, revision: str, git: Path) -> CheckoutStatus:
             return CheckoutStatus(target, CheckoutState.CONFLICT, "is odd")
 
-        with mock.patch.object(selection, "inspect_checkout", side_effect=conflict):
+        with mock.patch.object(selection, "verify_checkout", side_effect=conflict):
             with remote_checkouts(self.plan(), base=self.temporary) as selected:
                 self.assertProblem(
                     selected, "opentlv", "but failed verification: is odd"

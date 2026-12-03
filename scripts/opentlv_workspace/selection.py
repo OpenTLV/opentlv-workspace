@@ -9,18 +9,19 @@ other repository. Two scenarios select them. The rules are defined in the
 "Checkout scenarios" section of docs/integration.md.
 
 - Sibling: the existing checkouts next to the host checkout, where
-  bootstrap places them. They are inspected with the read-only rules of
-  :mod:`opentlv_workspace.checkouts` and are never fetched, reset, checked
-  out, or cleaned.
+  bootstrap places them. They are never fetched, reset, checked out, or
+  cleaned.
 - Remote: a fresh checkout of each pinned commit in a new temporary
   directory, which :func:`remote_checkouts` removes when the caller is
   done with it. Every Git command has a time limit and never asks for
   credentials.
 
-Selection does not check which revision a sibling checkout is at or whether
-it has uncommitted changes. Diagnostics never repeat the output of Git,
-which can contain credentials; a failed command is reported by its name and
-exit status only.
+Both scenarios accept a checkout only if it passes
+:func:`opentlv_workspace.verification.verify_checkout`: the right
+``origin``, ``HEAD`` at the pinned commit, and a clean work tree without
+untracked files. Diagnostics never repeat the output of Git, which can
+contain credentials; a failed command is reported by its name and exit
+status only.
 """
 
 from __future__ import annotations
@@ -37,7 +38,7 @@ from enum import StrEnum
 from pathlib import Path
 
 from opentlv_workspace.bootstrap import GIT_SOURCE, Target
-from opentlv_workspace.checkouts import ORIGIN, CheckoutState, inspect_checkout
+from opentlv_workspace.checkouts import ORIGIN, CheckoutState
 from opentlv_workspace.diagnostics import Diagnostic
 from opentlv_workspace.git import (
     QUERY_TIMEOUT_SECONDS,
@@ -49,6 +50,7 @@ from opentlv_workspace.git import (
 from opentlv_workspace.inventory import INVENTORY_FILE, Repository, read_inventory
 from opentlv_workspace.manifest import MANIFEST_FILE, Pin, read_manifest
 from opentlv_workspace.remotes import DEFAULT_TRANSPORT, Transport, remote_url
+from opentlv_workspace.verification import verify_checkout
 
 # Time limits of the remote scenario. Setting up an empty repository is
 # local and fast; fetching downloads one commit and its tree; checking out
@@ -221,11 +223,13 @@ def pair_pins(
 def select_siblings(plan: IntegrationPlan) -> Selection:
     """Select the existing checkouts next to the host checkout.
 
-    Each path is inspected as bootstrap inspects an existing checkout: it
-    must be a real directory, the root of a Git checkout, and have an
-    ``origin`` remote that identifies the repository. Inspection is
-    read-only, so the checkouts keep their branch, index, work tree, and
-    uncommitted changes. A missing checkout is reported, never cloned.
+    Each path is verified with
+    :func:`opentlv_workspace.verification.verify_checkout`: it must be an
+    existing checkout of the repository, as bootstrap defines it, with
+    ``HEAD`` at the pinned commit and no uncommitted changes or untracked
+    files. Verification is read-only, so the checkouts keep their branch,
+    index, work tree, and uncommitted changes, also when they fail it. A
+    missing checkout is reported, never cloned.
     """
     parent = plan.host.parent
     return Selection(
@@ -299,7 +303,7 @@ def checkout_pinned(component: Component, path: Path, git: Git) -> SelectedCheck
     reported and no Git command runs, so an existing checkout is never
     changed. Only the pinned commit is fetched, without tags, and checked
     out detached, so no branch or other revision is involved. The result is
-    then inspected with the rules of an existing checkout. Whatever is left
+    then verified with the same contract as a sibling checkout. Whatever is left
     at ``path`` after a failure is removed with the temporary directory, not
     here.
     """
@@ -364,8 +368,8 @@ def checkout_pinned(component: Component, path: Path, git: Git) -> SelectedCheck
                 f"cannot be checked out at {revision}: git {name} failed with "
                 f"exit status {result.returncode}{hint}",
             )
-    status = inspect_checkout(
-        Target(component.repository, path, component.url), executable
+    status = verify_checkout(
+        Target(component.repository, path, component.url), revision, executable
     )
     if status.state is not CheckoutState.EXISTING:
         return _unusable(
@@ -412,8 +416,10 @@ _FETCH_HINT = (
 
 def _select_sibling(component: Component, parent: Path, git: Git) -> SelectedCheckout:
     path = parent / component.repository.directory
-    status = inspect_checkout(
-        Target(component.repository, path, component.url), git.executable
+    status = verify_checkout(
+        Target(component.repository, path, component.url),
+        component.revision,
+        git.executable,
     )
     if status.state is CheckoutState.EXISTING:
         return SelectedCheckout(component, path)

@@ -15,6 +15,7 @@ import os
 import re
 import subprocess
 import sys
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -133,17 +134,22 @@ def git_version(executable: Path) -> str:
 
 
 def query_git(
-    executable: Path, directory: Path, *args: str
+    executable: Path,
+    directory: Path,
+    *args: str,
+    options: Sequence[str] = (),
 ) -> subprocess.CompletedProcess[str]:
     """Run a read-only Git command in ``directory`` and return the result.
 
-    The command runs as ``git -C <directory> <args>`` from an argument
-    vector, without a shell, with no input, and with the variables in
-    :data:`REPOSITORY_ENVIRONMENT` removed. A non-zero exit status is
-    returned, not raised. :class:`GitError` is raised only if Git cannot be
-    started or does not finish within :data:`QUERY_TIMEOUT_SECONDS`.
+    The command runs as ``git -C <directory> <options> <args>`` from an
+    argument vector, without a shell, with no input, and with the variables
+    in :data:`REPOSITORY_ENVIRONMENT` removed. ``options`` are global Git
+    options, such as ``--no-optional-locks``, and ``args`` start with the
+    subcommand. A non-zero exit status is returned, not raised.
+    :class:`GitError` is raised only if Git cannot be started or does not
+    finish within :data:`QUERY_TIMEOUT_SECONDS`.
     """
-    command = [str(executable), "-C", str(directory), *args]
+    command = [str(executable), "-C", str(directory), *options, *args]
     return _run(command, args[0] if args else "", timeout=QUERY_TIMEOUT_SECONDS)
 
 
