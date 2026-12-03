@@ -103,6 +103,11 @@ other than local paths, so they never contact a server or change your
 checkouts. New tests that run Git call `isolate_git()` from
 `tests/support.py` first; fixture commands fail outside it.
 
+Some tests run only on Windows or only on Linux and macOS, so a run reports
+a few skipped tests. [Workspace tests across platforms](testing.md) lists
+the expected skips, the platform assumptions, and the platforms and Python
+versions the suite has been validated on.
+
 [Contributor tooling](tooling.md#running-the-checks) lists every hook and
 its configuration. Before opening a pull request, also run
 `git diff --check origin/main` to find whitespace errors that the change
@@ -188,6 +193,7 @@ work, so the file is usable with only the host checked out.
 | [Repository layout and Python support](layout.md) | Where files belong, the sibling checkout layout and its ownership, supported Python versions, and the runtime and contributor dependency contracts |
 | [Bootstrapping the workspace](bootstrap.md) | Cloning the managed repositories with `scripts/bootstrap.py`, HTTPS or SSH, safety guarantees, and recovery from conflicts and failed clones |
 | [Managed repository inventory](inventory.md) | The authoritative list of managed repositories, its format, and how to change it |
+| [Workspace tests across platforms](testing.md) | Platform assumptions of the tests, expected skips, and the validated platforms and Python versions |
 | [Contributor tooling](tooling.md) | Pinned tools, every pre-commit hook, CI commands, and how to update the pins |
 | [Licensing metadata](licensing.md) | SPDX file headers, `REUSE.toml`, and third-party material |
 | [Repository governance](governance.md) | Inherited community policies, merge rules, and verified GitHub settings |
