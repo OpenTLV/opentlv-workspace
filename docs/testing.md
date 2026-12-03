@@ -3,13 +3,15 @@ SPDX-FileCopyrightText: 2026 Marek Cingel
 SPDX-License-Identifier: MIT
 -->
 
-# Workspace tests across platforms
+# Workspace testing
 
-This document records which platform assumptions the workspace tests make,
-why some tests are skipped on some platforms, and on which platforms and
-Python versions the suite has been run. It covers only the tests under
-`tests/`. Managed repositories have their own test suites, which the
-workspace never runs.
+This document is the testing contract of the workspace. It describes how to
+run the tests, how tests and fixtures are written, what a change must cover,
+which work owns the integration tests, which platform assumptions the tests
+make, and on which platforms and Python versions the suite has been run.
+It covers only the tests under `tests/`. Managed repositories have their own
+test suites, which the workspace never runs. CI workflows are outside this
+document; see [hosted CI](#hosted-ci).
 
 The [development guide](development.md#run-the-local-checks) describes the
 everyday local checks. The supported Python versions are defined in
@@ -36,6 +38,144 @@ A successful run ends with `OK`, followed by the number of skipped tests,
 for example `OK (skipped=5)`. Compare the skipped tests with the
 [expected skips](#expected-skips). Any other skip means that a prerequisite
 is missing.
+
+To run part of the suite while working on a change, name a module or class,
+or select tests by a substring of their names with `-k`:
+
+```sh
+python -m unittest tests.opentlv_workspace.test_clones -v
+python -m unittest tests.opentlv_workspace.test_clones.CloneTest -v
+python -m unittest discover --start-directory tests --top-level-directory . -k redact
+```
+
+A partial run does not replace the full run. Before opening a pull request,
+run the full suite, or `pre-commit run --all-files`, which includes it.
+
+## Test layout
+
+| Path | Contents |
+| --- | --- |
+| `tests/opentlv_workspace/test_<module>.py` | Tests of the module `scripts/opentlv_workspace/<module>.py`. They call its functions directly. |
+| `tests/test_<script>.py` | Tests of the script `scripts/<script>.py`. They run it in a subprocess with `sys.executable`, as a contributor would, and check its output, exit status, and effect on the file system. |
+| `tests/support.py` | Shared fixture helpers, described in [fixture conventions](#fixture-conventions). |
+| `tests/test_support.py` | Tests of the fixture helpers themselves, including Git isolation. |
+| `tests/fixtures/` | Static test data, if a test ever needs a file that it cannot generate. The suite currently generates all of its data. |
+
+`tests/__init__.py` adds `scripts/` to the import path, so tests import
+`opentlv_workspace` exactly as the scripts do. Tests never import code from
+a managed repository.
+
+Test modules follow these rules:
+
+- Use only the standard library: `unittest`, `unittest.mock`, `tempfile`,
+  and `subprocess`. Adding a test framework or plugin changes the
+  [contributor tooling](tooling.md) and needs its own issue.
+- Name test classes after the behavior or function they cover, such as
+  `CloneTest` or `RedactRemoteTest`, and give each test method a name that
+  states the expected outcome.
+- A test that depends on a platform or on Git skips itself with
+  `unittest.skipIf`, `unittest.skipUnless`, or `self.skipTest` and a reason
+  that names the missing condition. Add every new skip to
+  [expected skips](#expected-skips) in the same pull request.
+
+## Fixture conventions
+
+Tests build every input they need in a temporary directory and never read
+or change files outside it, including the host checkout, sibling
+checkouts, and the contributor's home directory.
+
+- **Temporary directories.** Create one with `tempfile.TemporaryDirectory()`
+  in `setUp`, register its cleanup with `self.addCleanup`, and call
+  `.resolve()` on the path before use, so that the macOS `/var` link is
+  not mistaken for an alias.
+- **Text files.** Write them with `write_text()`, which uses UTF-8 and LF
+  line endings on every platform.
+- **Inventories and editor workspaces.** Render them with
+  `inventory_text()` and `workspace_text()`, starting from `VALID_ENTRIES`
+  or `entry(**overrides)` for a single changed field. Do not copy the real
+  `repositories.toml` into a test; tests must not depend on the current
+  list of managed repositories.
+- **Host checkouts.** `make_host()` creates a host with an inventory and an
+  editor workspace, and `copy_scripts()` copies the current `scripts/`
+  into it for tests that run a script.
+- **Git isolation.** A test that runs Git, directly or through the code
+  under test, calls `isolate_git(self, directory)` in `setUp` before any
+  Git command. It removes the contributor's `GIT_*` variables, ignores the
+  global and system configuration, and allows only local paths as remotes.
+  `run_git()` refuses to run outside it. Skip such a test class with
+  `@unittest.skipIf(SYSTEM_GIT is None, "Git is not installed")`.
+- **Repositories and remotes.** `make_checkout()` creates a checkout with
+  one commit on `main`, made by a fixed fixture identity with commit
+  signing disabled. `make_remote()` creates a bare repository to clone from. Pass
+  `remotes=` to `isolate_git()` to serve SSH remotes of the form
+  `git@<host>:<owner>/<name>.git` from those bare repositories. HTTPS and
+  Git protocol remotes are always refused, so no test contacts a server.
+- **Checking for changes.** Take a `snapshot()` or `tree()` of a directory
+  before and after the code under test, and compare them to prove that
+  nothing was created, removed, or changed. Run a script with `python -B`
+  in such a test, so that bytecode caches do not appear as changes.
+- **Time limits.** Fixture Git commands stop after
+  `FIXTURE_TIMEOUT_SECONDS`, so a command that waits for input or the
+  network fails the test instead of hanging the suite.
+
+Add a helper to `tests/support.py` when two test modules need the same
+fixture, and test the helper in `tests/test_support.py` if it isolates or
+guards anything.
+
+## Coverage expectations
+
+The suite has no line coverage threshold. Instead, every change to
+`scripts/` keeps these expectations in the same pull request:
+
+- Each public function and each script has tests for its successful paths
+  and for every documented failure, such as an invalid inventory, a missing
+  Git, a conflicting checkout, or a failed clone.
+- Each diagnostic that a script can print is triggered by at least one test
+  that checks the message and the exit status.
+- Code that must not change files, such as inspection, dry runs, and
+  failure handling, is checked with a snapshot before and after.
+- Remote URLs are checked in every form that the code accepts, and no test
+  output or diagnostic contains credentials.
+- Platform-specific behavior has a test on each platform it applies to, and
+  the [platform assumptions](#platform-assumptions) table lists it.
+- A fixed bug gets a test that fails without the fix.
+
+Reviewers check these expectations instead of a coverage report. A change
+that leaves a gap records it, and the follow-up issue, in the pull request.
+
+## Integration test ownership
+
+The integration runner and its reports do not exist yet. They are
+implemented in [#9], *Implement pinned repository integration*, and their
+tests are added in the same pull requests as the code, not in advance.
+Until then, the suite contains no integration tests and no placeholders
+for them.
+
+The work in [#9] owns these tests and must cover at least:
+
+| Area | Required coverage |
+| --- | --- |
+| Manifest and pins | A valid manifest is accepted. A manifest that names a repository outside the inventory, misses one, or has a malformed or missing revision is rejected with a diagnostic. |
+| Checkout selection | The sibling scenario and the isolated remote checkout scenario each resolve exactly the managed repositories that the manifest pins. |
+| Verification | A checkout with the wrong `origin`, uncommitted changes, or a revision other than the pinned one fails, and the failure names the repository and the reason. |
+| Non-destructive behavior | A snapshot before and after shows that no developer checkout was changed, including on failure. |
+| Reports | A report records the workspace revision as execution identity and the actual revision of each repository, and stays valid for both scenarios and for failed runs. |
+
+These tests follow the [fixture conventions](#fixture-conventions): pinned
+revisions are commits of fixture repositories created with
+`make_checkout()` and `make_remote()`, and remote checkouts are cloned from
+local bare repositories. They never fetch the real OpenTLV repositories,
+so the suite stays offline. Validating the real pins against GitHub
+belongs to a CI workflow, not to the unit test suite.
+
+## Hosted CI
+
+The repository has no CI workflows yet. [#8], *Establish workspace CI and
+security gates*, runs this suite on hosted Windows, Linux, and macOS
+runners with the command from [running the suite](#running-the-suite).
+Until then, the local run is the only validation. A pull request reports
+the commands it ran locally and their results, and does not describe them
+as CI results.
 
 ## Prerequisites
 
@@ -122,3 +262,4 @@ platform or Python version, and remove the matching gap.
 
 [Developer Mode]: https://learn.microsoft.com/windows/apps/get-started/enable-your-device-for-development
 [#8]: https://github.com/OpenTLV/opentlv-workspace/issues/8
+[#9]: https://github.com/OpenTLV/opentlv-workspace/issues/9
