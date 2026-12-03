@@ -28,7 +28,9 @@ entries against it, never against the current working directory, so the
 result is the same wherever a command is run from.
 
 The inventory identifies repositories and their checkout directories only.
-It does not record branches, revisions, remotes, or build settings.
+It does not record branches, revisions, remotes, or build settings. The
+reviewed revisions that pinned integration uses are kept in the
+[integration manifest](integration.md).
 
 ## File format
 
@@ -304,13 +306,16 @@ change in an issue before editing the inventory. In the pull request:
 2. Update the `folders` array of `opentlv.code-workspace` to match, with
    the host first and one root per entry in inventory order, as described
    in [editor workspace](#editor-workspace).
-3. Update every other consumer of the inventory in the same pull request,
+3. Add, change, or remove the pin in `integration.toml` to match. An added
+   repository needs a reviewed first revision, chosen and described as in
+   [reviewing and changing pins](integration.md#reviewing-and-changing-pins).
+4. Update every other consumer of the inventory in the same pull request,
    so no configuration lists a different set of repositories. Documentation
    links to the inventory instead of listing the repositories.
-4. Record the change in the [changelog](../CHANGELOG.md).
-5. Run the [validation](#validation), which checks both the inventory rules
-   and that the editor workspace roots match the inventory, and fix every
-   reported problem. Then run the remaining
+5. Record the change in the [changelog](../CHANGELOG.md).
+6. Run the [validation](#validation), which checks the inventory rules and
+   that the editor workspace roots and the manifest pins match the
+   inventory, and fix every reported problem. Then run the remaining
    [local checks](development.md#run-the-local-checks).
 
 After the change is merged, contributors clone an added repository next to
@@ -322,15 +327,17 @@ them by hand if they no longer need them.
 ## Validation
 
 `scripts/check_inventory.py` checks the inventory against every rule in
-this document and checks that the editor workspace lists exactly the roots
-that the inventory requires:
+this document, checks that the editor workspace lists exactly the roots
+that the inventory requires, and checks the
+[integration manifest](integration.md#validation):
 
 ```sh
 python scripts/check_inventory.py
 ```
 
 The script uses only the Python standard library, reads only
-`repositories.toml` and `opentlv.code-workspace` in the host checkout, and
+`repositories.toml`, `opentlv.code-workspace`, and `integration.toml` in
+the host checkout, and
 needs no network access and no managed checkouts. It finds the host
 checkout from its own location, so it gives the same result from any
 working directory, and it compares entries with the actual host directory
@@ -338,13 +345,13 @@ name. Pass `--root <path>` to check another host checkout.
 
 The script prints one line for each problem, naming the file, the entry or
 root, and the rule that failed, and reports every problem in one run. The
-exit status is `0` if both files are valid, `1` if it finds a problem, and
-`2` for a usage error. While the inventory is invalid, the script checks
-only the structure of the editor workspace, because the expected roots are
-unknown.
+exit status is `0` if all three files are valid, `1` if it finds a problem,
+and `2` for a usage error. While the inventory is invalid, the script checks
+only the structure of the editor workspace and the manifest's own rules,
+because the expected roots and pins are unknown.
 
 The `check-inventory` pre-commit hook runs the script when the inventory,
-the editor workspace, or a workspace script changes. See
+the editor workspace, the manifest, or a workspace script changes. See
 [contributor tooling](tooling.md#running-the-checks).
 
 [TOML 1.0]: https://toml.io/en/v1.0.0

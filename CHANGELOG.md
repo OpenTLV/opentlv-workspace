@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added `integration.toml`, which pins each managed repository to a reviewed commit for pinned integration. `scripts/check_inventory.py` rejects branch or tag names, abbreviated or malformed SHAs, and pins that do not match the inventory, and the review procedure for changing a pin is documented. (#61)
 - Added monthly Dependabot updates for the pinned GitHub Actions and Python tools, documented how to review them without weakening the hash-locked requirements, and recorded the CodeQL and repository security settings in the governance record. (#53)
 - Added the `Workflow analyzers` workflow, which checks every GitHub Actions workflow with pinned actionlint and zizmor releases and fails the `workflow-analyzers` check on any error or finding. (#52)
 - Added the `Tests` workflow, which runs the inventory check and the offline workspace tests on Windows, Linux, and macOS with CPython 3.11 to 3.15, and `scripts/run_tests.py`, which fails when a test is skipped for an unexpected reason. (#51)

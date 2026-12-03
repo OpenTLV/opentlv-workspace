@@ -104,13 +104,17 @@ checkouts, and the contributor's home directory.
   not mistaken for an alias.
 - **Text files.** Write them with `write_text()`, which uses UTF-8 and LF
   line endings on every platform.
-- **Inventories and editor workspaces.** Render them with
-  `inventory_text()` and `workspace_text()`, starting from `VALID_ENTRIES`
-  or `entry(**overrides)` for a single changed field, so that the test does
-  not depend on the current list of managed repositories. The only
-  exception is a test whose purpose is to validate the real
-  `repositories.toml` and `opentlv.code-workspace`, such as the checks
-  that the real inventory is valid and matches the editor workspace, or
+- **Inventories, editor workspaces, and manifests.** Render them with
+  `inventory_text()`, `workspace_text()`, and `manifest_text()`,
+  starting from `VALID_ENTRIES` and `VALID_PINS`, or from
+  `entry(**overrides)` and `pin(**overrides)` for a single changed field,
+  so that the test does not depend on the current list of managed
+  repositories or their pinned revisions. `pins_for()` pins every entry of
+  a changed inventory. The revisions in `VALID_PINS` are synthetic. The
+  only exception is a test whose purpose is to validate the real
+  `repositories.toml`, `opentlv.code-workspace`, and `integration.toml`,
+  such as the checks that the real inventory is valid and matches the
+  editor workspace and the manifest, or
   that `scripts/bootstrap.py --dry-run` accepts it. Such a test reads the
   real files without changing them or copies them into its temporary
   directory, and never inspects the contributor's sibling checkouts.
@@ -170,14 +174,16 @@ that leaves a gap records it, and the follow-up issue, in the pull request.
 The integration runner and its reports do not exist yet. They are
 implemented in [#9], *Implement pinned repository integration*, and their
 tests are added in the same pull requests as the code, not in advance.
-Until then, the suite contains no integration tests and no placeholders
-for them.
+The suite contains no placeholders for them. The manifest and pin
+validation is implemented, and `tests/opentlv_workspace/test_manifest.py`
+covers the first row of the table below with offline positive and negative
+manifests.
 
 The work in [#9] owns these tests and must cover at least:
 
 | Area | Required coverage |
 | --- | --- |
-| Manifest and pins | A valid manifest is accepted. A manifest that names a repository outside the inventory, misses one, or has a malformed or missing revision is rejected with a diagnostic. |
+| Manifest and pins | A valid manifest is accepted. A manifest that names a repository outside the inventory, misses one, pins one twice or in another spelling, or has a malformed, abbreviated, mutable, or missing revision is rejected with a diagnostic. |
 | Checkout selection | The sibling scenario and the isolated remote checkout scenario each resolve exactly the managed repositories that the manifest pins. |
 | Verification | A checkout with the wrong `origin`, uncommitted changes, or a revision other than the pinned one fails, and the failure names the repository and the reason. |
 | Non-destructive behavior | A snapshot before and after shows that no developer checkout was changed, including on failure. |

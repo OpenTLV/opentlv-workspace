@@ -82,8 +82,8 @@ not ignore.
 | `pymarkdown` | Markdown | Rejects Markdown style violations |
 | `ruff-check` | Python | Rejects syntax errors and lint violations |
 | `ruff-format` | Python | Formats the file |
-| `check-inventory` | `repositories.toml`, `opentlv.code-workspace`, and Python under `scripts/` | Runs `python scripts/check_inventory.py`, which rejects inventory rule violations and editor roots that do not match the inventory. See [inventory validation](inventory.md#validation) |
-| `unittest` | `repositories.toml`, `opentlv.code-workspace`, and Python under `scripts/` and `tests/` | Runs the workspace tests with `python -m unittest discover --start-directory tests --top-level-directory .` and rejects any failure |
+| `check-inventory` | `repositories.toml`, `opentlv.code-workspace`, `integration.toml`, and Python under `scripts/` | Runs `python scripts/check_inventory.py`, which rejects inventory rule violations, editor roots that do not match the inventory, and invalid or inconsistent integration pins. See [inventory validation](inventory.md#validation) and [manifest validation](integration.md#validation) |
+| `unittest` | `repositories.toml`, `opentlv.code-workspace`, `integration.toml`, and Python under `scripts/` and `tests/` | Runs the workspace tests with `python -m unittest discover --start-directory tests --top-level-directory .` and rejects any failure |
 | `reuse` | Whole repository | Rejects files without copyright or license information, invalid license identifiers, and missing or unused license texts. See [licensing metadata](licensing.md) |
 
 A hook that modifies a file fails the run. Review the change, stage it, and

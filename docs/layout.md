@@ -21,7 +21,7 @@ pull request.
 | `docs/` | Contributor and maintainer documentation for the workspace. |
 | `.github/` | Repository-local GitHub configuration, such as CI workflows. Without local community files, the organization defaults apply. See the [governance record](governance.md). |
 | `LICENSES/` | License texts named by their SPDX identifiers, such as `MIT.txt`. See [licensing metadata](licensing.md). |
-| Repository root | `README.md`, `CHANGELOG.md`, `LICENSE`, `REUSE.toml`, the managed repository inventory `repositories.toml`, the multi-root VS Code workspace `opentlv.code-workspace`, and repository-wide configuration files for formatting, Git, and contributor tooling. |
+| Repository root | `README.md`, `CHANGELOG.md`, `LICENSE`, `REUSE.toml`, the managed repository inventory `repositories.toml`, the integration manifest `integration.toml`, the multi-root VS Code workspace `opentlv.code-workspace`, and repository-wide configuration files for formatting, Git, and contributor tooling. |
 | `.venv/` | Optional local contributor environment. It is never committed. |
 | `build/` | Local scratch output, such as test logs and reports. It is never committed. |
 
@@ -50,6 +50,7 @@ pull requests:
 | What | Owner | Rule |
 | --- | --- | --- |
 | `repositories.toml` | This repository | The single authoritative list of managed repositories. Change it only as described in [changing the inventory](inventory.md#changing-the-inventory). |
+| `integration.toml` | This repository | The reviewed revision of each managed repository for pinned integration. It pins exactly the inventory entries, which `python scripts/check_inventory.py` verifies. Change a pin only as described in [reviewing and changing pins](integration.md#reviewing-and-changing-pins). |
 | `opentlv.code-workspace` | This repository | Derived from the inventory. Its roots must match the inventory, which `python scripts/check_inventory.py` verifies. It never lists repositories that the inventory does not. |
 | Everything inside a managed checkout | The managed repository | Source code, builds, tests, dependencies, CI, editor settings, and history belong to that repository and follow its own contribution rules. The workspace never modifies them. |
 

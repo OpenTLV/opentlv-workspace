@@ -54,6 +54,44 @@ VALID_ENTRIES: tuple[Mapping[str, str], ...] = (
 )
 
 
+# Pins for VALID_ENTRIES, in the same order. The revisions are synthetic and
+# name no real commit; validation does not look them up.
+VALID_PINS: tuple[Mapping[str, str], ...] = (
+    {
+        "host": "github.com",
+        "owner": "OpenTLV",
+        "name": ".github",
+        "revision": "1" * 40,
+    },
+    {
+        "host": "github.com",
+        "owner": "OpenTLV",
+        "name": "opentlv",
+        "revision": "2" * 40,
+    },
+)
+
+
+def pin(**overrides: object) -> dict[str, object]:
+    """Return a valid pin with selected fields replaced."""
+    value: dict[str, object] = {
+        "host": "github.com",
+        "owner": "OpenTLV",
+        "name": "example",
+        "revision": "0123456789abcdef0123456789abcdef01234567",
+    }
+    value.update(overrides)
+    return value
+
+
+def pins_for(entries: Iterable[Mapping[str, str]]) -> list[dict[str, object]]:
+    """Return one valid pin for each inventory entry, in the same order."""
+    return [
+        pin(host=item["host"], owner=item["owner"], name=item["name"])
+        for item in entries
+    ]
+
+
 def entry(**overrides: object) -> dict[str, object]:
     """Return a valid entry with selected fields replaced."""
     value: dict[str, object] = {
@@ -73,6 +111,11 @@ def inventory_text(entries: Iterable[Mapping[str, str]], *, version: int = 1) ->
         lines.extend(["", "[[repositories]]"])
         lines.extend(f"{key} = {json.dumps(value)}" for key, value in item.items())
     return "\n".join(lines) + "\n"
+
+
+def manifest_text(pins: Iterable[Mapping[str, str]], *, version: int = 1) -> str:
+    """Render an integration manifest with string fields in the documented layout."""
+    return inventory_text(pins, version=version)
 
 
 def workspace_text(entries: Iterable[Mapping[str, str]]) -> str:
@@ -318,14 +361,18 @@ def make_host(
     name: str = "opentlv-workspace",
     inventory: str | None = None,
     workspace: str | None = None,
+    manifest: str | None = None,
 ) -> Path:
-    """Create a host checkout with an inventory and an editor workspace."""
+    """Create a host checkout with an inventory, editor workspace, and manifest."""
     root = parent / name
     root.mkdir(parents=True)
     if inventory is None:
         inventory = inventory_text(VALID_ENTRIES)
     if workspace is None:
         workspace = workspace_text(VALID_ENTRIES)
+    if manifest is None:
+        manifest = manifest_text(VALID_PINS)
     write_text(root / "repositories.toml", inventory)
     write_text(root / "opentlv.code-workspace", workspace)
+    write_text(root / "integration.toml", manifest)
     return root

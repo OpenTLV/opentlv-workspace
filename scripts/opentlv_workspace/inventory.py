@@ -133,12 +133,12 @@ def validate_inventory(
     def report(location: str | None, message: str) -> None:
         diagnostics.append(Diagnostic(source, location, message))
 
-    _check_keys(data, TOP_LEVEL_KEYS, None, report)
+    check_keys(data, TOP_LEVEL_KEYS, None, report)
 
     if "version" in data:
         version = data["version"]
         if isinstance(version, bool) or not isinstance(version, int):
-            report("version", f"must be an integer, found {_describe(version)}")
+            report("version", f"must be an integer, found {describe(version)}")
         elif version != SUPPORTED_VERSION:
             report(
                 "version",
@@ -183,7 +183,7 @@ def _validate_entry(
     entry: Mapping[str, object], index: int, report: Report
 ) -> Repository | None:
     location = entry_location(index)
-    valid = _check_keys(entry, ENTRY_KEYS, location, report)
+    valid = check_keys(entry, ENTRY_KEYS, location, report)
 
     values: dict[str, str] = {}
     for key in ENTRY_KEYS:
@@ -193,7 +193,7 @@ def _validate_entry(
         if not isinstance(value, str) or not value:
             report(
                 f"{location}: {key}",
-                f"must be a non-empty string, found {_describe(value)}",
+                f"must be a non-empty string, found {describe(value)}",
             )
             valid = False
             continue
@@ -208,7 +208,7 @@ def _validate_entry(
     return Repository(**values)
 
 
-def _check_keys(
+def check_keys(
     table: Mapping[str, object],
     expected: Sequence[str],
     location: str | None,
@@ -359,7 +359,7 @@ def _failure(source: str, message: str) -> InventoryResult:
     return InventoryResult((), (Diagnostic(source, None, message),))
 
 
-def _describe(value: object) -> str:
+def describe(value: object) -> str:
     if isinstance(value, bool):
         return f"the boolean {str(value).lower()}"
     if isinstance(value, dict):

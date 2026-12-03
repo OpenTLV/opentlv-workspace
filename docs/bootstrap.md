@@ -27,6 +27,8 @@ with it can hold different code.
 It is therefore not a way to reproduce a build or a test run. Reproducible
 integration against reviewed, pinned revisions of the managed repositories
 is a separate process that does not reuse or change developer checkouts.
+The revisions it uses are recorded in the
+[integration manifest](integration.md).
 
 ## Prerequisites
 

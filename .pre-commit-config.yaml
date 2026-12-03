@@ -100,13 +100,13 @@ repos:
         entry: python scripts/check_inventory.py
         language: system
         pass_filenames: false
-        files: ^(repositories\.toml|opentlv\.code-workspace|scripts/.*\.py)$
+        files: ^(repositories\.toml|opentlv\.code-workspace|integration\.toml|scripts/.*\.py)$
       - id: unittest
         name: Run workspace tests
         entry: python -m unittest discover --start-directory tests --top-level-directory .
         language: system
         pass_filenames: false
-        files: ^(repositories\.toml|opentlv\.code-workspace|(scripts|tests)/.*\.py)$
+        files: ^(repositories\.toml|opentlv\.code-workspace|integration\.toml|(scripts|tests)/.*\.py)$
 
       # Licensing metadata. REUSE checks the whole repository, including
       # untracked files that Git does not ignore, so the hook ignores the
