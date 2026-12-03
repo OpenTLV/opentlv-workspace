@@ -184,10 +184,14 @@ GitHub reports. Keep them stable: renaming a job changes the check name and
 breaks any ruleset that requires it. The matrix job names change with the
 matrix, so a ruleset requires the aggregate `tests` check, never a single
 combination. CodeQL reports its own checks outside these workflows; see
-[CodeQL code scanning](governance.md#codeql-code-scanning). Required status
-checks are not active yet;
-the [governance record](governance.md#merging-to-main) describes the
-current rules for `main`.
+[CodeQL code scanning](governance.md#codeql-code-scanning).
+
+The `main` ruleset requires `quality`, `tests`, and `workflow-analyzers`
+from the GitHub Actions app, a branch that is up to date with `main`, and
+CodeQL code scanning results. `smoke` runs only after a merge and is not
+required. See [required checks](governance.md#required-checks). Before
+renaming a required job, change the ruleset in the same pull request, or the
+pull request cannot merge.
 
 ## Failure propagation
 
@@ -267,11 +271,11 @@ run is not a CI result. Report it as local validation in the pull request.
 - Dependabot keeps the action pins current, but not the actionlint release
   pinned in `.github/workflows/workflow-analyzers.yml`; update it as
   described in [updating the analyzers](#updating-the-analyzers).
-- Activating the required checks for `main` is tracked in [#54].
+- The `smoke` check runs after a merge, so it cannot prevent a merge. The
+  required pull request checks cover the same commands.
 - Integration and release workflows are outside the scope of these
   workflows.
 
-[#54]: https://github.com/OpenTLV/opentlv-workspace/issues/54
 [actionlint]: https://github.com/rhysd/actionlint
 [actionlint release]: https://github.com/rhysd/actionlint/releases/tag/v1.7.12
 [zizmor]: https://docs.zizmor.sh/

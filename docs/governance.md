@@ -38,7 +38,9 @@ remaining GitHub default labels are kept for triage.
 ## Merging to main
 
 Use a pull request with signed commits and resolve review conversations
-before merging. Use a regular merge commit to preserve the branch history.
+before merging. The required checks and CodeQL results must pass on a branch
+that is up to date with `main`. Use a regular merge commit to preserve the
+branch history.
 
 The [effective rules for main] and the [repository ruleset] showed the
 following on 2026-11-27.
@@ -52,17 +54,57 @@ following on 2026-11-27.
   and linear history are disabled.
 - The maintainer reported an empty bypass list on 2026-11-27. The public
   ruleset response did not expose that list.
-- Required status checks are not configured because the repository has no
-  workflows. When project CI first reports on a pull request, verify the
-  exact check names and source app IDs, then require the applicable checks
-  and an up-to-date branch under the [governance baseline].
 
-The `PR` workflow reports the `quality` check on pull requests, and the
-`Main` workflow reports the `smoke` check on pushes to `main`. The `Tests`
-and `Workflow analyzers` workflows report the `tests` and
-`workflow-analyzers` checks on both. See
-[continuous integration](ci.md). No check is required yet. Record the
-verified check names and app ID here when the required checks are activated.
+### Required checks
+
+On 2026-12-03, the maintainer approved and added the required status check
+and code scanning rules to `main-protection`. The
+[repository ruleset] reported `updated_at` `2026-12-03T12:11:57Z`, and the
+[effective rules for main] listed all six rules from that ruleset, with no
+other ruleset in the [ruleset inventory including organization rules]. The
+earlier rules were unchanged.
+
+| Rule | Setting |
+| --- | --- |
+| Required status checks | `quality`, `tests`, and `workflow-analyzers`, each from the GitHub Actions app (integration ID `15368`) |
+| Up-to-date branch | Required (`strict_required_status_checks_policy: true`) |
+| Checks on branch creation | Enforced (`do_not_enforce_on_create: false`) |
+| Code scanning results | CodeQL; blocks on security alerts of high or higher severity and on alerts of error severity |
+
+The check names and app IDs were taken from successful pull request runs.
+The `quality`, `tests`, and `workflow-analyzers` checks came from the GitHub
+Actions app on pull requests #56 to #58, from the first pull request after
+each workflow was added. The `CodeQL` check came from the GitHub Advanced
+Security app (integration ID `57789`) on every pull request from #38 to #58,
+including the documentation-only pull request #41. It is enforced through
+the code scanning rule, which GitHub provides for code scanning merge
+protection, instead of a required status check.
+
+These checks are not required:
+
+- `smoke` runs only on pushes to `main`, so a pull request never reports it.
+  A failure shows a problem after the merge, not before it.
+- The `test (<runner image>, Python <version>)` matrix checks change with
+  the matrix. The aggregate `tests` check covers them.
+- `Analyze (actions)` and `Analyze (python)` are the CodeQL analysis jobs.
+  `Analyze (actions)` did not run on every pull request, and the code
+  scanning rule already enforces the CodeQL results.
+
+Limitations:
+
+- A required check from another app or a renamed job does not satisfy the
+  rule, so pull requests stay blocked. Update the ruleset in the same change
+  that renames a required job, as described in
+  [check names](ci.md#check-names).
+- A pull request runs the workflows from its own branch. A change to a
+  workflow can weaken the check that the same pull request reports, so
+  review workflow changes in the pull request diff.
+- The code scanning rule blocks every pull request when CodeQL has no result
+  for the commit, for example if default setup is disabled.
+- Dependabot pull requests pass the same gates and must be brought up to
+  date before merging.
+- The bypass list is not visible through the public API. The maintainer last
+  reported it empty on 2026-11-27.
 
 On 2026-11-27, every commit on `main` had a verified signature, including
 the regular merge commit `bab14aa` and the commit it introduced, `01320d7`.

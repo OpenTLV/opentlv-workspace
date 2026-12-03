@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Pull requests to `main` now merge only when the `quality`, `tests`, and `workflow-analyzers` checks and CodeQL pass on a branch that is up to date with `main`. (#54)
 - The workspace tests now disable automatic Git maintenance, so a background maintenance run after a fixture commit can no longer fail a test that checks a checkout for changes. (#52)
 - The workspace tests now ignore the contributor's Git configuration, credentials, and Git environment variables, refuse live remotes, and no longer inspect the contributor's sibling checkouts. (#43)
 - Recorded the active `main` ruleset, the signed merge history, and enabled private vulnerability reporting in the governance record. (#1)

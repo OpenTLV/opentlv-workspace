@@ -197,7 +197,9 @@ CPython 3.11 and the command from [running the suite](#running-the-suite).
 The `Tests` workflow runs it with `scripts/run_tests.py` on hosted
 Windows, Linux, and macOS runners with every supported CPython release, and
 fails on an unexpected skip. See [continuous integration](ci.md). A pull
-request reports the commands it ran locally and their results, and does not
+request to `main` can merge only after the `quality` and aggregate `tests`
+checks pass on a branch that is up to date with `main`; see
+[required checks](governance.md#required-checks). A pull request reports the commands it ran locally and their results, and does not
 describe them as CI results.
 
 ## Prerequisites
