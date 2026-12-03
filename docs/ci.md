@@ -105,7 +105,7 @@ with zizmor:
 | Tool | Version | Installation | Checks |
 | --- | --- | --- | --- |
 | [actionlint] | 1.7.12 | Release archive for Linux x86-64, verified against a SHA-256 hash in the workflow | Workflow syntax, expressions and their types, action inputs, job dependencies, and untrusted input in `run` scripts |
-| [zizmor] | 1.32.0 | Wheel from `requirements-actions.txt`, installed with `--require-hashes` | Security issues such as template injection, credential persistence, excessive permissions, unpinned actions, and dangerous triggers in workflows; a missing or short update cooldown and external code execution in the Dependabot configuration |
+| [zizmor] | 1.33.1 | Wheel from `requirements-actions.txt`, installed with `--require-hashes` | Security issues such as template injection, credential persistence, excessive permissions, unpinned actions, dangerous triggers, and dangerous checkouts in workflows; a missing or short update cooldown and external code execution in the Dependabot configuration |
 
 The job runs:
 
