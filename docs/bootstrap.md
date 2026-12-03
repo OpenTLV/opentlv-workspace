@@ -263,8 +263,9 @@ checkout is valid.
 - `python scripts/bootstrap.py --dry-run` checks an existing workspace
   without network access. It exits with `0` when every path is missing or
   a valid checkout.
-- The bootstrap tests run offline against temporary Git repositories, with
-  no network access or managed checkouts:
+- The bootstrap tests run offline against temporary Git repositories. They
+  ignore your Git configuration and credentials, refuse remotes other than
+  local paths, and never inspect or change your managed checkouts:
 
   ```sh
   python -m unittest discover --start-directory tests --top-level-directory .

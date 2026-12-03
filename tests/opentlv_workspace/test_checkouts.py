@@ -25,7 +25,7 @@ from opentlv_workspace.inventory import Repository
 from opentlv_workspace.remotes import REDACTED_REMOTE, Transport
 from tests.support import (
     SYSTEM_GIT,
-    hermetic_git_environment,
+    isolate_git,
     make_checkout,
     run_git,
     snapshot,
@@ -48,9 +48,7 @@ class InspectCheckoutTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         base = Path(tmp.name).resolve()
-        environment = mock.patch.dict(os.environ, hermetic_git_environment(base))
-        environment.start()
-        self.addCleanup(environment.stop)
+        isolate_git(self, base)
         self.parent = base / "parent"
         self.parent.mkdir()
         assert SYSTEM_GIT is not None

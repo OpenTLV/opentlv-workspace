@@ -24,8 +24,7 @@ from opentlv_workspace.inventory import Repository
 from opentlv_workspace.remotes import Transport, remote_url
 from tests.support import (
     SYSTEM_GIT,
-    fake_ssh_environment,
-    hermetic_git_environment,
+    isolate_git,
     make_checkout,
     make_host,
     make_remote,
@@ -50,13 +49,7 @@ class CloneTest(unittest.TestCase):
         self.remotes = self.base / "remotes"
         self.parent = self.base / "parent"
         self.parent.mkdir()
-        environment = {
-            **hermetic_git_environment(self.base),
-            **fake_ssh_environment(self.base, self.remotes),
-        }
-        patcher = mock.patch.dict(os.environ, environment)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        isolate_git(self, self.base, remotes=self.remotes)
         for repository in (OPENTLV, GITHUB):
             make_remote(self.remotes, repository.owner, repository.name)
 

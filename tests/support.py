@@ -10,8 +10,10 @@ import os
 import shutil
 import subprocess
 import sys
+import unittest
 from collections.abc import Iterable, Mapping
 from pathlib import Path
+from unittest import mock
 
 from opentlv_workspace.git import REPOSITORY_ENVIRONMENT
 
@@ -21,6 +23,14 @@ REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 # are skipped when Git is not installed.
 _WHICH_GIT = shutil.which("git")
 SYSTEM_GIT = Path(_WHICH_GIT).absolute() if _WHICH_GIT else None
+
+# Fixture Git commands that do not finish in this time fail the test instead
+# of hanging it, for example if a command waits for the network.
+FIXTURE_TIMEOUT_SECONDS = 60
+
+# Global configuration files created by hermetic_git_environment(). Fixture
+# commands run only while one of them is the global configuration.
+_HERMETIC_CONFIGS: set[str] = set()
 
 VALID_ENTRIES: tuple[Mapping[str, str], ...] = (
     {
@@ -108,28 +118,73 @@ def snapshot(directory: Path) -> dict[str, bytes | None]:
 def hermetic_git_environment(directory: Path) -> dict[str, str]:
     """Return variables that keep Git from reading user and system config.
 
-    ``directory`` receives an empty global configuration file. Use the
-    result with ``mock.patch.dict(os.environ, ...)``, so that fixture
-    commands and the code under test see the same configuration.
+    ``directory`` receives an empty global configuration file. Only local
+    paths may be used as remotes, so Git refuses HTTPS, SSH, and Git
+    protocol remotes instead of contacting a server. Prefer
+    :func:`isolate_git`, which also removes the contributor's Git variables.
     """
     config = directory / "gitconfig"
     config.write_bytes(b"")
+    _HERMETIC_CONFIGS.add(str(config))
     return {
+        "GIT_ALLOW_PROTOCOL": "file",
         "GIT_CONFIG_GLOBAL": str(config),
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_TERMINAL_PROMPT": "0",
     }
 
 
+def isolate_git(
+    test: unittest.TestCase, directory: Path, *, remotes: Path | None = None
+) -> dict[str, str]:
+    """Isolate Git from the contributor's setup until ``test`` ends.
+
+    Every ``GIT_*`` variable is removed from ``os.environ``, including
+    configuration passed through ``GIT_CONFIG_COUNT`` or
+    ``GIT_CONFIG_PARAMETERS``, credential helpers such as ``GIT_ASKPASS``,
+    and SSH commands, and the variables of :func:`hermetic_git_environment`
+    are set instead. With ``remotes``, SSH remotes are served from the bare
+    repositories under that directory, as :func:`fake_ssh_environment`
+    describes. Fixture commands, the code under test, and scripts started
+    with ``os.environ`` see the same configuration. The previous environment
+    is restored when the test ends, also if it fails.
+
+    Return the variables that were set.
+    """
+    environment = hermetic_git_environment(directory)
+    if remotes is not None:
+        environment.update(fake_ssh_environment(directory, remotes))
+    patcher = mock.patch.dict(os.environ)
+    patcher.start()
+    test.addCleanup(patcher.stop)
+    for key in [key for key in os.environ if _is_contributor_variable(key)]:
+        del os.environ[key]
+    os.environ.update(environment)
+    return environment
+
+
+def _is_contributor_variable(key: str) -> bool:
+    name = key.upper()
+    return name.startswith("GIT_") or name == "SSH_ASKPASS"
+
+
 def run_git(*args: str, cwd: Path) -> str:
     """Run the installed Git in ``cwd`` and return its standard output.
 
-    The variables in ``REPOSITORY_ENVIRONMENT`` are removed, as the code
-    under test removes them. A Git hook that runs the tests, such as the
-    pre-commit hook, receives ``GIT_INDEX_FILE`` and others, which would
-    otherwise make fixture commands use the index of another repository.
+    Fixture commands run only inside :func:`isolate_git`, so they never read
+    the contributor's Git configuration, credentials, or hooks, and never
+    contact a server. The variables in ``REPOSITORY_ENVIRONMENT`` are also
+    removed, as the code under test removes them. A Git hook that runs the
+    tests, such as the pre-commit hook, receives ``GIT_INDEX_FILE`` and
+    others, which would otherwise make fixture commands use the index of
+    another repository.
     """
     assert SYSTEM_GIT is not None, "Git is not installed"
+    if not git_is_isolated():
+        raise AssertionError(
+            "fixture Git commands must run inside isolate_git(), so that they "
+            "cannot read the contributor's configuration or contact a server"
+        )
     environment = {
         key: value
         for key, value in os.environ.items()
@@ -142,11 +197,21 @@ def run_git(*args: str, cwd: Path) -> str:
         stdin=subprocess.DEVNULL,
         capture_output=True,
         encoding="utf-8",
+        timeout=FIXTURE_TIMEOUT_SECONDS,
         check=False,
     )
     if completed.returncode != 0:
         raise AssertionError(f"git {' '.join(args)} failed: {completed.stderr}")
     return completed.stdout
+
+
+def git_is_isolated() -> bool:
+    """Return whether Git uses a configuration of :func:`hermetic_git_environment`."""
+    return (
+        os.environ.get("GIT_CONFIG_GLOBAL") in _HERMETIC_CONFIGS
+        and os.environ.get("GIT_CONFIG_NOSYSTEM") == "1"
+        and os.environ.get("GIT_ALLOW_PROTOCOL") in ("file", "file:ssh")
+    )
 
 
 def make_checkout(
@@ -200,7 +265,8 @@ def fake_ssh_environment(directory: Path, remotes: Path) -> dict[str, str]:
     ``directory`` receives the fake SSH command. A remote
     ``git@<host>:<owner>/<name>.git`` is served from
     ``<remotes>/<owner>/<name>.git``, as :func:`make_remote` creates it, so
-    clones need no network access.
+    clones need no network access. SSH remotes are allowed in addition to
+    local paths; HTTPS and Git protocol remotes stay refused.
     """
     assert SYSTEM_GIT is not None, "Git is not installed"
     script = directory / "fake_ssh.py"
@@ -209,7 +275,11 @@ def fake_ssh_environment(directory: Path, remotes: Path) -> dict[str, str]:
         f'"{Path(item).as_posix()}"'
         for item in (sys.executable, script, SYSTEM_GIT, remotes)
     )
-    return {"GIT_SSH_COMMAND": command, "GIT_SSH_VARIANT": "simple"}
+    return {
+        "GIT_ALLOW_PROTOCOL": "file:ssh",
+        "GIT_SSH_COMMAND": command,
+        "GIT_SSH_VARIANT": "simple",
+    }
 
 
 def make_remote(remotes: Path, owner: str, name: str) -> Path:
