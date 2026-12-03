@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added monthly Dependabot updates for the pinned GitHub Actions and Python tools, documented how to review them without weakening the hash-locked requirements, and recorded the CodeQL and repository security settings in the governance record. (#53)
 - Added the `Workflow analyzers` workflow, which checks every GitHub Actions workflow with pinned actionlint and zizmor releases and fails the `workflow-analyzers` check on any error or finding. (#52)
 - Added the `Tests` workflow, which runs the inventory check and the offline workspace tests on Windows, Linux, and macOS with CPython 3.11 to 3.15, and `scripts/run_tests.py`, which fails when a test is skipped for an unexpected reason. (#51)
 - Added GitHub Actions workflows: `PR` runs every quality check on pull requests, and `Main` runs the inventory check and the offline workspace tests after each merge to `main`. (#50)

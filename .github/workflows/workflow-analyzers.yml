@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT
 
 # Workflow analyzer gate. Checks every workflow with actionlint for syntax,
-# expression, and action input errors, and with zizmor for security issues.
+# expression, and action input errors, and checks every workflow and the
+# Dependabot configuration with zizmor for security issues.
 # The job name `workflow-analyzers` is the stable check name. See
 # docs/ci.md.
 name: Workflow analyzers
@@ -56,11 +57,11 @@ jobs:
           python -m pip install --require-hashes --only-binary=:all: -r requirements-actions.txt
       - name: Check workflow security offline
         if: github.event_name != 'push'
-        run: zizmor --offline --strict-collection --collect=workflows .
+        run: zizmor --offline --strict-collection --collect=workflows,dependabot .
       - name: Check workflow security online
         if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           : "${GH_TOKEN:?a GitHub token is required for the online audits}"
-          zizmor --strict-collection --collect=workflows .
+          zizmor --strict-collection --collect=workflows,dependabot .

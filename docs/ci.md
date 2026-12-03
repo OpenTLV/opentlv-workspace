@@ -17,7 +17,7 @@ clone, build, or test a managed repository.
 | PR | `.github/workflows/pr.yml` | Pull requests targeting `main`, manual dispatch | `quality` | Installs the hash-locked contributor tools, runs `pip check`, and runs every pre-commit hook on all files |
 | Main | `.github/workflows/main.yml` | Pushes to `main`, manual dispatch | `smoke` | Runs the inventory check and the offline workspace tests with no contributor tools |
 | Tests | `.github/workflows/tests.yml` | Pull requests targeting `main`, pushes to `main`, manual dispatch | `tests` | Runs the inventory check and the offline workspace tests on Windows, Linux, and macOS with every supported CPython release, and fails on an unexpected skip |
-| Workflow analyzers | `.github/workflows/workflow-analyzers.yml` | Pull requests targeting `main`, pushes to `main`, manual dispatch | `workflow-analyzers` | Checks every workflow with actionlint and zizmor |
+| Workflow analyzers | `.github/workflows/workflow-analyzers.yml` | Pull requests targeting `main`, pushes to `main`, manual dispatch | `workflow-analyzers` | Checks every workflow with actionlint, and every workflow and the Dependabot configuration with zizmor |
 
 The `quality`, `smoke`, and `workflow-analyzers` jobs run on GitHub-hosted
 Ubuntu 24.04 x86-64 runners with CPython 3.11, the [supported minimum](layout.md#python-support).
@@ -99,18 +99,19 @@ python scripts/run_tests.py --python <version>
 ### Workflow analyzers
 
 The `workflow-analyzers` job checks every `.yml` and `.yaml` file in
-`.github/workflows` with two pinned analyzers:
+`.github/workflows` with two pinned analyzers, and `.github/dependabot.yml`
+with zizmor:
 
 | Tool | Version | Installation | Checks |
 | --- | --- | --- | --- |
 | [actionlint] | 1.7.12 | Release archive for Linux x86-64, verified against a SHA-256 hash in the workflow | Workflow syntax, expressions and their types, action inputs, job dependencies, and untrusted input in `run` scripts |
-| [zizmor] | 1.32.0 | Wheel from `requirements-actions.txt`, installed with `--require-hashes` | Security issues such as template injection, credential persistence, excessive permissions, unpinned actions, and dangerous triggers |
+| [zizmor] | 1.32.0 | Wheel from `requirements-actions.txt`, installed with `--require-hashes` | Security issues such as template injection, credential persistence, excessive permissions, unpinned actions, and dangerous triggers in workflows; a missing or short update cooldown and external code execution in the Dependabot configuration |
 
 The job runs:
 
 ```sh
 actionlint -shellcheck= -pyflakes=
-zizmor --offline --strict-collection --collect=workflows .
+zizmor --offline --strict-collection --collect=workflows,dependabot .
 ```
 
 - **actionlint.** The optional ShellCheck and Pyflakes integrations are
@@ -149,7 +150,7 @@ it from the repository root:
 
 ```sh
 python -m pip install --require-hashes --only-binary=:all: -r requirements-actions.txt
-zizmor --offline --strict-collection --collect=workflows .
+zizmor --offline --strict-collection --collect=workflows,dependabot .
 ```
 
 For actionlint on Linux x86-64, run the commands of the `Install actionlint`
@@ -170,7 +171,8 @@ and run `actionlint -shellcheck= -pyflakes=` from the repository root. The
   hash in `requirements-actions.txt` with the wheel hashes that the
   [PyPI JSON API] reports for the new release. Keep the installation
   binary-only and hash-checked, and review any new dependency before adding
-  it.
+  it. Dependabot proposes zizmor updates; review them the same way, as
+  described in [Dependabot updates](tooling.md#dependabot-updates).
 
 Run both analyzers on every workflow after an update, review new findings,
 and update the versions in this document.
@@ -181,7 +183,9 @@ The job names `quality`, `smoke`, `tests`, and `workflow-analyzers` are the chec
 GitHub reports. Keep them stable: renaming a job changes the check name and
 breaks any ruleset that requires it. The matrix job names change with the
 matrix, so a ruleset requires the aggregate `tests` check, never a single
-combination. Required status checks are not active yet;
+combination. CodeQL reports its own checks outside these workflows; see
+[CodeQL code scanning](governance.md#codeql-code-scanning). Required status
+checks are not active yet;
 the [governance record](governance.md#merging-to-main) describes the
 current rules for `main`.
 
@@ -235,7 +239,9 @@ token with write access to a job that runs pull request code.
 | `actions/setup-python` | v7.1.0 | `6d4fd22b20465ccc0f7354476588e8df7c9ca0e0` |
 
 On 2026-12-03, `git ls-remote` showed that each release tag points to the
-listed commit. To update an action, review its release notes, verify that
+listed commit. Dependabot proposes action updates as described in
+[Dependabot updates](tooling.md#dependabot-updates). To update an action, by
+hand or in a Dependabot pull request, review its release notes, verify that
 the new tag resolves to the commit you pin, then update the SHA and the
 version comment in every workflow and this table together:
 
@@ -256,12 +262,15 @@ run is not a CI result. Report it as local validation in the pull request.
   architectures and operating system versions are not run in CI.
 - actionlint runs without ShellCheck and Pyflakes, so `run` scripts are
   not checked for shell or Python errors.
-- CodeQL and Dependabot are tracked in [#53].
+- CodeQL runs through GitHub's default setup, not a workflow in this
+  repository. See [CodeQL code scanning](governance.md#codeql-code-scanning).
+- Dependabot keeps the action pins current, but not the actionlint release
+  pinned in `.github/workflows/workflow-analyzers.yml`; update it as
+  described in [updating the analyzers](#updating-the-analyzers).
 - Activating the required checks for `main` is tracked in [#54].
 - Integration and release workflows are outside the scope of these
   workflows.
 
-[#53]: https://github.com/OpenTLV/opentlv-workspace/issues/53
 [#54]: https://github.com/OpenTLV/opentlv-workspace/issues/54
 [actionlint]: https://github.com/rhysd/actionlint
 [actionlint release]: https://github.com/rhysd/actionlint/releases/tag/v1.7.12
