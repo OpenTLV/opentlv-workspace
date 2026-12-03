@@ -86,9 +86,9 @@ rejects:
 
 Validation reads only the host checkout and works offline, so it does not
 check that the commit exists or is reachable from the default branch. The
-[pin review](#reviewing-and-changing-pins) establishes that. The pinned
-integration runner, which [#9] implements, will also verify the actual
-revision of each checkout before using it.
+[pin review](#reviewing-and-changing-pins) establishes that. Before
+integration uses a checkout, [checkout verification](#checkout-verification)
+checks that it is at the pinned commit.
 
 ## Workspace revision
 
@@ -112,31 +112,30 @@ they differ only in where the checkouts come from.
 | Sibling | The existing checkouts next to the host checkout, where [bootstrap](bootstrap.md) places them | Nothing |
 | Remote | Fresh checkouts of the pinned commits in a new temporary directory | Only that directory, which is removed afterwards |
 
-The scenarios are implemented in `scripts/opentlv_workspace/selection.py`.
-The integration runner that uses them is still being built in [#9].
+Both scenarios accept a checkout only if it passes the same
+[checkout verification](#checkout-verification). The scenarios are
+implemented in `scripts/opentlv_workspace/selection.py`. The integration
+runner that uses them is still being built in [#9].
 
 ### Sibling scenario
 
 The sibling scenario uses the contributor's checkouts as they are. Each
-path is inspected with the read-only rules for
-[existing checkouts](inventory.md#existing-checkouts): it must be a real
-directory, the root of a Git checkout, and have an `origin` remote that
-identifies the repository. Inspection runs only `git rev-parse`,
-`git remote`, and `git remote get-url`. The scenario never fetches, pulls,
-resets, checks out, cleans, or clones, so each checkout keeps its branch,
-index, work tree, and uncommitted changes, also when selection fails.
+path must pass [checkout verification](#checkout-verification), which
+includes the read-only rules for
+[existing checkouts](inventory.md#existing-checkouts). The scenario never
+fetches, pulls, resets, checks out, cleans, or clones, so each checkout
+keeps its branch, index, work tree, and uncommitted changes, also when
+verification fails.
 
 - A missing checkout is reported, never cloned. Create it with bootstrap,
   or use the remote scenario.
 - A path that is not a usable checkout is reported with the same message
   as in bootstrap.
+- A checkout at another commit, or with uncommitted changes or untracked
+  files, is reported and left as it is. Bring it to the pinned commit
+  yourself, or use the remote scenario.
 - Directories next to the host checkout that the inventory does not list
   are ignored.
-
-Selection does not move a checkout to its pinned revision. Checking that
-each checkout is at the pinned revision and has no uncommitted changes is
-the next step of [#9]; a checkout that does not match fails integration
-and is not changed.
 
 ### Remote scenario
 
@@ -165,9 +164,9 @@ repository, in inventory order, it runs:
 5. `git checkout --detach <revision>`, so that no branch is created and
    `HEAD` is the pinned commit.
 
-The result is then inspected with the rules of the sibling scenario. A
-failure is reported for its repository and does not stop the repositories
-that follow it.
+The result must then pass [checkout verification](#checkout-verification),
+like a sibling checkout. A failure is reported for its repository and does
+not stop the repositories that follow it.
 
 Every command runs from an argument vector, with no input, with
 `GIT_TERMINAL_PROMPT=0` so that Git fails instead of asking for
@@ -195,6 +194,38 @@ attached to it. Each checkout path must be new: if anything already exists
 at it, the repository is reported and no Git command runs there. The
 scenario writes nothing outside the temporary directory, so the host
 checkout and the developer checkouts are never touched.
+
+### Checkout verification
+
+Integration uses a checkout only if it holds exactly the reviewed source
+of its repository. Both scenarios apply the same checks, in this order,
+and report the first one that fails for each repository:
+
+| Check | Rule | Rejected, for example |
+| --- | --- | --- |
+| Checkout | The path is an [existing checkout](inventory.md#existing-checkouts) of the repository: a real directory at the root of a Git work tree. | A missing path, a plain directory, a bare repository |
+| Origin | The URL of `origin`, after `url.<base>.insteadOf` rewrites, reduces to the [repository identity](inventory.md#repository-identity). The transport does not matter. | No `origin`, a fork, another repository |
+| Revision | `HEAD` is the pinned commit, compared by its full object name. Whether `HEAD` is on a branch or detached does not matter. | Another commit, a checkout without a commit |
+| Hidden changes | No tracked file is marked assume-unchanged or skip-worktree, because Git does not report changes to such files. | `git update-index --assume-unchanged`, a sparse checkout |
+| Clean work tree | `git status` reports no staged or unstaged change, no untracked file in any directory, and no submodule change, whatever the local configuration says. Ignored files are allowed. | An edited, added, or deleted file, an untracked file |
+
+Verification fails closed. A Git command that fails, exceeds its time
+limit of 30 seconds, or prints unexpected output makes the checkout
+unusable, and the message names the command and its exit status but never
+repeats Git's output. A message names the actual commit, the number of
+changed and untracked paths with one example path, or the rule that
+failed.
+
+Verification never repairs a checkout. It runs only `git rev-parse`,
+`git remote`, `git remote get-url`, `git ls-files`, and `git status`,
+without network access. The commands of the revision, hidden-change, and
+clean-work-tree checks run with `--no-optional-locks`, so that
+`git status` does not refresh the index,
+with `--no-replace-objects`, so that a replace ref cannot substitute
+another tree for the pinned commit, and with `core.fsmonitor=false`, so
+that no file system monitor hook or daemon starts. The checkout keeps its
+branch, index, work tree, and uncommitted changes whatever the result.
+Verification is implemented in `scripts/opentlv_workspace/verification.py`.
 
 ## Ordering
 

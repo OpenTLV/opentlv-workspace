@@ -175,13 +175,17 @@ The integration runner and its reports do not exist yet. They are
 implemented in [#9], *Implement pinned repository integration*, and their
 tests are added in the same pull requests as the code, not in advance.
 The suite contains no placeholders for them. The manifest and pin
-validation and the checkout scenarios are implemented.
-`tests/opentlv_workspace/test_manifest.py` covers the first row of the
-table below with offline positive and negative manifests, and
-`tests/opentlv_workspace/test_selection.py` covers the second row. It also
-covers the non-destructive behavior of selection: it takes snapshots of
-developer checkouts and remotes, and checks that hooks from the user
-configuration do not run and that temporary checkouts are removed.
+validation, the checkout scenarios, and checkout verification are
+implemented. `tests/opentlv_workspace/test_manifest.py` covers the first
+row of the table below with offline positive and negative manifests,
+`tests/opentlv_workspace/test_selection.py` covers the second row, and
+`tests/opentlv_workspace/test_verification.py` covers the third row with
+fixture checkouts that have a wrong origin, another commit, staged,
+unstaged, untracked, or hidden changes, or failing Git commands. Both also
+cover the non-destructive behavior of selection and verification: they
+take snapshots of developer checkouts and remotes, and check that hooks
+and file system monitors from the configuration do not run and that
+temporary checkouts are removed.
 
 The work in [#9] owns these tests and must cover at least:
 
