@@ -12,7 +12,10 @@ multi-root editor workspace, and `scripts/bootstrap.py` clones the managed
 repositories that are missing.
 
 The managed repositories are cloned next to this checkout, and
-`opentlv.code-workspace` opens them together in VS Code. The
+`opentlv.code-workspace` opens them together in VS Code. To set up the
+workspace, run `python scripts/bootstrap.py` from this checkout; the
+[bootstrap guide](docs/bootstrap.md) explains its options, what it never
+changes, and how to recover from a reported problem. The
 [repository layout and Python support](docs/layout.md) document defines
 where workspace files belong, who owns the inventory and each checkout,
 which Python versions are supported, and how to set up a clean checkout.
