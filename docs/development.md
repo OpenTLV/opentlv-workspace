@@ -114,9 +114,10 @@ its configuration. Before opening a pull request, also run
 `git diff --check origin/main` to find whitespace errors that the change
 introduces.
 
-The repository has no CI workflows yet, so these local checks are the only
-automated validation. Record the checks you ran and their results in the
-pull request.
+On a pull request, the `PR` workflow runs the same pre-commit checks, and
+the `Main` workflow runs the inventory check and the tests after each merge.
+See [continuous integration](ci.md). Record the checks you ran locally and
+their results in the pull request, separately from the CI results.
 
 ## Set up the managed checkouts
 
@@ -196,6 +197,7 @@ work, so the file is usable with only the host checked out.
 | [Managed repository inventory](inventory.md) | The authoritative list of managed repositories, its format, and how to change it |
 | [Workspace testing](testing.md) | Running the tests, test layout, fixture conventions, coverage expectations, integration test ownership, platform assumptions, expected skips, and validated platforms |
 | [Contributor tooling](tooling.md) | Pinned tools, every pre-commit hook, CI commands, and how to update the pins |
+| [Continuous integration](ci.md) | The PR and Main workflows, their check names, failure propagation, security controls, and action pins |
 | [Licensing metadata](licensing.md) | SPDX file headers, `REUSE.toml`, and third-party material |
 | [Repository governance](governance.md) | Inherited community policies, merge rules, and verified GitHub settings |
 
