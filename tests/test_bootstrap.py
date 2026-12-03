@@ -175,6 +175,62 @@ class BootstrapScriptTest(unittest.TestCase):
         )
         self.assertEqual(snapshot(self.parent), before)
 
+    @unittest.skipIf(SYSTEM_GIT is None, "Git is not installed")
+    def test_relative_root_is_resolved_against_the_current_directory(self) -> None:
+        assert SYSTEM_GIT is not None
+        root = make_host(self.parent, name="ws")
+        result = run(
+            str(SCRIPT),
+            "--dry-run",
+            "--root",
+            "ws",
+            "--git",
+            str(SYSTEM_GIT),
+            cwd=self.parent,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.splitlines()
+        self.assertEqual(lines[0], f"Host checkout: {root}")
+        self.assertEqual(lines[1], f"Parent directory: {self.parent}")
+        self.assertIn(f"    checkout: {self.parent / 'opentlv'}", lines)
+
+    @unittest.skipIf(SYSTEM_GIT is None, "Git is not installed")
+    def test_dry_run_with_every_checkout_valid_succeeds(self) -> None:
+        assert SYSTEM_GIT is not None
+        root = make_host(self.parent)
+        environment = hermetic_git_environment(self.parent)
+        for item in VALID_ENTRIES:
+            make_checkout(
+                self.parent / item["directory"],
+                origin=f"git@github.com:OpenTLV/{item['name']}.git",
+            )
+        before = snapshot(self.parent)
+
+        result = run(
+            str(SCRIPT),
+            "--dry-run",
+            "--root",
+            str(root),
+            "--git",
+            str(SYSTEM_GIT),
+            cwd=self.parent,
+            extra_env=environment,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        stdout = result.stdout.splitlines()
+        self.assertEqual(
+            [line for line in stdout if line.startswith("    status:")],
+            ["    status:   existing checkout, left unchanged"] * 2,
+        )
+        self.assertEqual(
+            stdout[-1],
+            "Resolved 2 managed repositories: 2 existing, 0 missing, "
+            "0 conflicting; no files were changed.",
+        )
+        self.assertEqual(snapshot(self.parent), before)
+
     def test_missing_git_fails_without_changes(self) -> None:
         root = make_host(self.parent)
         empty = self.parent / "empty"
@@ -388,6 +444,85 @@ class BootstrapRunTest(unittest.TestCase):
             self.statuses(again),
             ["existing checkout, skipped", "existing checkout, skipped", "cloned"],
         )
+
+    def test_unmanaged_siblings_are_left_alone(self) -> None:
+        root = make_host(self.work)
+        for item in VALID_ENTRIES:
+            make_remote(self.remotes, item["owner"], item["name"])
+        notes = self.work / "notes"
+        notes.mkdir()
+        write_text(notes / "todo.txt", "keep me\n")
+        unrelated = make_checkout(
+            self.work / "unrelated", origin="https://github.com/OpenTLV/other.git"
+        )
+        write_text(self.work / "scratch.txt", "keep me\n")
+        before = {path: snapshot(path) for path in (notes, unrelated)}
+
+        result = self.bootstrap(root)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.statuses(result), ["cloned", "cloned"])
+        for path, content in before.items():
+            self.assertEqual(snapshot(path), content)
+            self.assertNotIn(str(path), result.stdout + result.stderr)
+        self.assertEqual(
+            (self.work / "scratch.txt").read_text(encoding="utf-8"), "keep me\n"
+        )
+
+    def test_clone_that_fails_verification_is_kept_and_reported(self) -> None:
+        root = make_host(self.work)
+        for item in VALID_ENTRIES:
+            make_remote(self.remotes, item["owner"], item["name"])
+        # The SSH remotes are rewritten to local paths, which are not
+        # identities, so each clone succeeds but fails verification.
+        run_git(
+            "config",
+            "--global",
+            f"url.{self.remotes.as_posix()}/.insteadOf",
+            "git@github.com:",
+            cwd=self.work,
+        )
+
+        result = self.bootstrap(root)
+
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(self.statuses(result), ["clone failed", "clone failed"])
+        self.assertEqual(
+            result.stdout.splitlines()[-1],
+            "Bootstrapped 2 managed repositories: 0 cloned, 0 skipped, "
+            "0 conflicting, 2 failed, 0 not cloned.",
+        )
+        stderr = result.stderr.splitlines()
+        self.assertEqual(len(stderr), 3, stderr)
+        for line, item in zip(stderr[:2], VALID_ENTRIES, strict=True):
+            self.assertTrue(
+                line.startswith(
+                    f"error: github.com/OpenTLV/{item['name']}: "
+                    f"{self.work / item['directory']}: was cloned but failed "
+                    "verification: has the remote 'origin' <redacted remote>"
+                ),
+                line,
+            )
+            self.assertTrue(line.endswith("the clone was left in place"), line)
+        self.assertTrue(stderr[2].startswith("2 clone(s) failed."), stderr[2])
+        for remotes in (str(self.remotes), self.remotes.as_posix()):
+            self.assertNotIn(remotes, result.stderr)
+        for item in VALID_ENTRIES:
+            checkout = self.work / item["directory"]
+            self.assertEqual(
+                (checkout / "README.md").read_text(encoding="utf-8"), "fixture\n"
+            )
+
+        # The clones stay in place, so the next run reports them as
+        # conflicts and changes nothing.
+        before = snapshot(self.work)
+        again = self.bootstrap(root)
+        self.assertEqual(again.returncode, 1, again.stderr)
+        self.assertEqual(
+            self.statuses(again),
+            ["conflict, left unchanged", "conflict, left unchanged"],
+        )
+        self.assertEqual(snapshot(self.work), before)
 
     def test_conflict_blocks_every_clone_and_redacts_credentials(self) -> None:
         root = make_host(self.work)

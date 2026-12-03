@@ -114,6 +114,21 @@ class InspectCheckoutTest(unittest.TestCase):
         make_checkout(self.target().path, origin=HTTPS_URL, commit=False)
         self.assertIs(self.inspect().state, CheckoutState.EXISTING)
 
+    def test_linked_work_tree_is_valid(self) -> None:
+        main = make_checkout(self.parent / "main", origin=HTTPS_URL)
+        path = self.target().path
+        run_git("worktree", "add", "--quiet", "-b", "linked", str(path), cwd=main)
+        self.assertTrue((path / ".git").is_file())
+        before = snapshot(self.parent)
+        self.assertIs(self.inspect().state, CheckoutState.EXISTING)
+        self.assertEqual(snapshot(self.parent), before)
+
+    def test_other_remotes_do_not_matter(self) -> None:
+        path = make_checkout(self.target().path, origin=HTTPS_URL)
+        run_git("remote", "add", "fork", "https://github.com/other/opentlv", cwd=path)
+        run_git("remote", "add", "local", str(self.parent / "elsewhere"), cwd=path)
+        self.assertIs(self.inspect().state, CheckoutState.EXISTING)
+
     def test_url_rewrite_is_applied_to_origin(self) -> None:
         path = make_checkout(self.target().path, origin="gh:OpenTLV/opentlv")
         run_git("config", "url.https://github.com/.insteadOf", "gh:", cwd=path)
@@ -283,6 +298,32 @@ class InspectCheckoutTest(unittest.TestCase):
                     problem = self.assertConflict(self.inspect(), expected)
                 self.assertNotIn("secret", problem)
                 self.assertNotIn("fatal", problem)
+
+    def test_path_that_cannot_be_inspected(self) -> None:
+        denied = PermissionError(13, "Permission denied")
+        self.target().path.mkdir()
+        cases = {
+            "lstat": "cannot be inspected: Permission denied",
+            "listdir": "cannot list the parent directory: Permission denied",
+        }
+        for function, expected in cases.items():
+            with self.subTest(function=function):
+                with (
+                    mock.patch.object(checkouts.os, function, side_effect=denied),
+                    mock.patch.object(checkouts, "query_git") as query,
+                ):
+                    self.assertConflict(self.inspect(), expected)
+                query.assert_not_called()
+
+    def test_unexpected_rev_parse_output(self) -> None:
+        self.target().path.mkdir()
+        for output in ("", "true\nfalse\n", "yes\nno\nmaybe\n"):
+            with self.subTest(output=output):
+                result = subprocess.CompletedProcess([], 0, output, "")
+                with mock.patch.object(checkouts, "query_git", return_value=result):
+                    self.assertConflict(
+                        self.inspect(), "git rev-parse printed unexpected output"
+                    )
 
     def test_git_that_cannot_run(self) -> None:
         make_checkout(self.target().path, origin=HTTPS_URL)

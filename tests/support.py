@@ -13,6 +13,8 @@ import sys
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
+from opentlv_workspace.git import REPOSITORY_ENVIRONMENT
+
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 
 # The installed Git, for tests that need a real executable. Tests that use it
@@ -120,11 +122,23 @@ def hermetic_git_environment(directory: Path) -> dict[str, str]:
 
 
 def run_git(*args: str, cwd: Path) -> str:
-    """Run the installed Git in ``cwd`` and return its standard output."""
+    """Run the installed Git in ``cwd`` and return its standard output.
+
+    The variables in ``REPOSITORY_ENVIRONMENT`` are removed, as the code
+    under test removes them. A Git hook that runs the tests, such as the
+    pre-commit hook, receives ``GIT_INDEX_FILE`` and others, which would
+    otherwise make fixture commands use the index of another repository.
+    """
     assert SYSTEM_GIT is not None, "Git is not installed"
+    environment = {
+        key: value
+        for key, value in os.environ.items()
+        if key.upper() not in REPOSITORY_ENVIRONMENT
+    }
     completed = subprocess.run(
         [str(SYSTEM_GIT), *args],
         cwd=cwd,
+        env=environment,
         stdin=subprocess.DEVNULL,
         capture_output=True,
         encoding="utf-8",

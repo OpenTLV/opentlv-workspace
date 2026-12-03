@@ -190,6 +190,24 @@ class CloneTest(unittest.TestCase):
                 else:
                     target.path.unlink()
 
+    def test_path_that_cannot_be_inspected_is_not_cloned(self) -> None:
+        denied = PermissionError(13, "Permission denied")
+        with (
+            mock.patch.object(clones.os, "lstat", side_effect=denied),
+            mock.patch.object(clones, "clone_git") as clone,
+        ):
+            self.assertFailed(self.clone(), "appeared after it was inspected")
+        clone.assert_not_called()
+
+    def test_reported_success_without_a_checkout(self) -> None:
+        target = self.target()
+        succeeded = subprocess.CompletedProcess([], 0, "", "")
+        with mock.patch.object(clones, "clone_git", return_value=succeeded):
+            self.assertFailed(
+                self.clone(target), "does not exist although git clone reported success"
+            )
+        self.assertFalse(target.path.exists())
+
     def test_git_refuses_to_overwrite_a_directory_that_appears(self) -> None:
         # The path appears after the existence check, just before Git runs.
         target = self.target()
