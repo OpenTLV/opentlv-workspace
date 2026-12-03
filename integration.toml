@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: 2026 Marek Cingel
+# SPDX-License-Identifier: MIT
+
+# Integration manifest: the reviewed commit of each managed repository in
+# repositories.toml that pinned integration uses. The workspace revision is
+# not pinned here; it is recorded when integration runs. The format, rules,
+# and the review procedure for changing a pin are defined in
+# docs/integration.md.
+version = 1
+
+# Entries follow the order of repositories.toml.
+[[repositories]]
+host = "github.com"
+owner = "OpenTLV"
+name = ".github"
+revision = "db813248c730dd29b217ad90d6a85a562ed98cd6"
+
+[[repositories]]
+host = "github.com"
+owner = "OpenTLV"
+name = "opentlv"
+revision = "e5e559376b1063980c60f03342d9ed1d21a201b9"

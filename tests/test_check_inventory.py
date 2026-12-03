@@ -15,9 +15,11 @@ from pathlib import Path
 from tests.support import (
     REPOSITORY_ROOT,
     VALID_ENTRIES,
+    VALID_PINS,
     entry,
     inventory_text,
     make_host,
+    manifest_text,
     write_text,
 )
 
@@ -44,7 +46,8 @@ class CheckInventoryScriptTest(unittest.TestCase):
         result = run(str(SCRIPT), cwd=self.parent)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
-            result.stdout, "Inventory and editor workspace are consistent.\n"
+            result.stdout,
+            "Inventory, editor workspace, and integration manifest are consistent.\n",
         )
         self.assertEqual(result.stderr, "")
 
@@ -83,7 +86,26 @@ class CheckInventoryScriptTest(unittest.TestCase):
                 "{'name': '.github', 'path': '../.github'}",
                 "error: opentlv.code-workspace: folders: missing the managed root "
                 "{'name': 'opentlv', 'path': '../opentlv'}",
-                "2 problem(s) found; see docs/inventory.md for the rules.",
+                "2 problem(s) found; "
+                "see docs/inventory.md and docs/integration.md for the rules.",
+            ],
+        )
+
+    def test_mutable_pin_fails(self) -> None:
+        pins = [dict(item) for item in VALID_PINS]
+        pins[1]["revision"] = "refs/heads/main"
+        root = make_host(self.parent, manifest=manifest_text(pins))
+        result = run(str(SCRIPT), "--root", str(root), cwd=self.parent)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(
+            result.stderr.splitlines(),
+            [
+                "error: integration.toml: entry 2: revision: 'refs/heads/main' is "
+                "a branch, tag, or other Git ref or revision expression, which can "
+                "move; pin the full 40-digit commit SHA that was reviewed",
+                "1 problem(s) found; "
+                "see docs/inventory.md and docs/integration.md for the rules.",
             ],
         )
 
