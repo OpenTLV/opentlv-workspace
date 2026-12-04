@@ -12,6 +12,7 @@ import subprocess
 import sys
 import unittest
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from unittest import mock
 
@@ -376,3 +377,91 @@ def make_host(
     write_text(root / "opentlv.code-workspace", workspace)
     write_text(root / "integration.toml", manifest)
     return root
+
+
+def commit_all(path: Path, message: str) -> str:
+    """Commit every change in the checkout ``path`` and return the new SHA."""
+    run_git("add", "--all", cwd=path)
+    run_git(
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "--quiet",
+        f"--message={message}",
+        cwd=path,
+    )
+    return run_git("rev-parse", "HEAD", cwd=path).strip()
+
+
+@dataclass(frozen=True)
+class PinnedWorkspace:
+    """A committed host checkout whose manifest pins fixture remotes.
+
+    ``revisions`` maps each repository name of :data:`VALID_ENTRIES` to its
+    pinned commit, which the bare repository under ``remotes`` serves.
+    ``sources`` maps the names to the checkouts that the remotes were
+    cloned from.
+    """
+
+    host: Path
+    remotes: Path
+    sources: dict[str, Path]
+    revisions: dict[str, str]
+
+    @property
+    def parent(self) -> Path:
+        return self.host.parent
+
+    def make_siblings(self) -> dict[str, Path]:
+        """Clone every pinned repository next to the host over SSH."""
+        paths = {}
+        for item in VALID_ENTRIES:
+            path = self.parent / item["directory"]
+            run_git(
+                "clone",
+                "--quiet",
+                f"git@{item['host']}:{item['owner']}/{item['name']}.git",
+                str(path),
+                cwd=self.parent,
+            )
+            paths[item["name"]] = path
+        return paths
+
+
+def make_pinned_workspace(
+    base: Path, *, name: str = "opentlv-workspace"
+) -> PinnedWorkspace:
+    """Create remotes for :data:`VALID_ENTRIES` and a host that pins them.
+
+    The remotes are created under ``<base>/remotes`` and the host checkout
+    at ``<base>/parent/<name>``, as one commit that ignores ``build/``. Call
+    :func:`isolate_git` with ``remotes=<base>/remotes`` first, so that SSH
+    remotes are served from the fixtures.
+    """
+    remotes = base / "remotes"
+    sources: dict[str, Path] = {}
+    revisions: dict[str, str] = {}
+    for item in VALID_ENTRIES:
+        bare = make_remote(remotes, item["owner"], item["name"])
+        # Like GitHub, serve any commit reachable from a branch, also to
+        # clients that use protocol version 0.
+        run_git("config", "uploadpack.allowReachableSHA1InWant", "true", cwd=bare)
+        source = base / "sources" / item["owner"] / item["name"]
+        sources[item["name"]] = source
+        revisions[item["name"]] = run_git("rev-parse", "HEAD", cwd=source).strip()
+    pins = [
+        {
+            **{key: item[key] for key in ("host", "owner", "name")},
+            "revision": revisions[item["name"]],
+        }
+        for item in VALID_ENTRIES
+    ]
+    host = make_host(base / "parent", name=name, manifest=manifest_text(pins))
+    write_text(host / ".gitignore", "build/\n")
+    run_git("init", "--quiet", "--initial-branch=main", cwd=host)
+    commit_all(host, "Add fixture workspace")
+    return PinnedWorkspace(host, remotes, sources, revisions)

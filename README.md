@@ -10,8 +10,9 @@ repositories. This repository is being set up. Its tooling currently
 validates the [managed repository inventory](docs/inventory.md), the
 multi-root editor workspace, and the
 [integration manifest](docs/integration.md) of reviewed component
-revisions, and `scripts/bootstrap.py` clones the managed
-repositories that are missing.
+revisions. `scripts/bootstrap.py` clones the managed repositories that
+are missing, and `scripts/check_integration.py` verifies the checkouts at
+the pinned revisions and writes a provenance report.
 
 The managed repositories are cloned next to this checkout, and
 `opentlv.code-workspace` opens them together in VS Code. To set up the

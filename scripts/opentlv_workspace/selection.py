@@ -17,7 +17,7 @@ other repository. Two scenarios select them. The rules are defined in the
   credentials.
 
 Both scenarios accept a checkout only if it passes
-:func:`opentlv_workspace.verification.verify_checkout`: the right
+:func:`opentlv_workspace.verification.verify`: the right
 ``origin``, ``HEAD`` at the pinned commit, and a clean work tree without
 untracked files. Diagnostics never repeat the output of Git, which can
 contain credentials; a failed command is reported by its name and exit
@@ -50,7 +50,7 @@ from opentlv_workspace.git import (
 from opentlv_workspace.inventory import INVENTORY_FILE, Repository, read_inventory
 from opentlv_workspace.manifest import MANIFEST_FILE, Pin, read_manifest
 from opentlv_workspace.remotes import DEFAULT_TRANSPORT, Transport, remote_url
-from opentlv_workspace.verification import verify_checkout
+from opentlv_workspace.verification import Verification, verify
 
 # Time limits of the remote scenario. Setting up an empty repository is
 # local and fast; fetching downloads one commit and its tree; checking out
@@ -107,11 +107,17 @@ class IntegrationPlan:
 
 @dataclass(frozen=True)
 class SelectedCheckout:
-    """The checkout of one component; ``problem`` explains why it is unusable."""
+    """The checkout of one component; ``problem`` explains why it is unusable.
+
+    ``verification`` is the result of checkout verification, or ``None`` if
+    it did not run, for example because the remote scenario could not check
+    out the pinned commit.
+    """
 
     component: Component
     path: Path
     problem: str | None = None
+    verification: Verification | None = None
 
     @property
     def diagnostic(self) -> Diagnostic | None:
@@ -224,7 +230,7 @@ def select_siblings(plan: IntegrationPlan) -> Selection:
     """Select the existing checkouts next to the host checkout.
 
     Each path is verified with
-    :func:`opentlv_workspace.verification.verify_checkout`: it must be an
+    :func:`opentlv_workspace.verification.verify`: it must be an
     existing checkout of the repository, as bootstrap defines it, with
     ``HEAD`` at the pinned commit and no uncommitted changes or untracked
     files. Verification is read-only, so the checkouts keep their branch,
@@ -368,17 +374,19 @@ def checkout_pinned(component: Component, path: Path, git: Git) -> SelectedCheck
                 f"cannot be checked out at {revision}: git {name} failed with "
                 f"exit status {result.returncode}{hint}",
             )
-    status = verify_checkout(
+    verified = verify(
         Target(component.repository, path, component.url), revision, executable
     )
+    status = verified.status
     if status.state is not CheckoutState.EXISTING:
-        return _unusable(
+        return SelectedCheckout(
             component,
             path,
             f"was checked out at {revision} but failed verification: "
             f"{status.problem or 'the checkout does not exist'}",
+            verified,
         )
-    return SelectedCheckout(component, path)
+    return SelectedCheckout(component, path, verification=verified)
 
 
 def remove_tree(root: Path) -> None:
@@ -416,22 +424,23 @@ _FETCH_HINT = (
 
 def _select_sibling(component: Component, parent: Path, git: Git) -> SelectedCheckout:
     path = parent / component.repository.directory
-    status = verify_checkout(
+    verified = verify(
         Target(component.repository, path, component.url),
         component.revision,
         git.executable,
     )
+    status = verified.status
     if status.state is CheckoutState.EXISTING:
-        return SelectedCheckout(component, path)
+        return SelectedCheckout(component, path, verification=verified)
     if status.state is CheckoutState.MISSING:
-        return _unusable(
-            component,
-            path,
+        problem = (
             "is missing; the sibling scenario uses existing checkouts only and "
             "never clones one. Create it with scripts/bootstrap.py, or use the "
-            "remote scenario",
+            "remote scenario"
         )
-    return _unusable(component, path, status.problem or "cannot be used")
+    else:
+        problem = status.problem or "cannot be used"
+    return SelectedCheckout(component, path, problem, verified)
 
 
 def _exists(path: Path) -> bool:

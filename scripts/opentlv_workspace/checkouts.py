@@ -45,11 +45,20 @@ class CheckoutState(StrEnum):
 
 @dataclass(frozen=True)
 class CheckoutStatus:
-    """The state of one target path; ``problem`` explains a conflict."""
+    """The state of one target path; ``problem`` explains a conflict.
+
+    ``work_tree`` tells whether the path is a real directory at the root of
+    a Git work tree, so that the ``origin`` remote was checked. ``origin``
+    is the identity that the URL of ``origin`` reduces to, if it could be
+    read, also when it identifies another repository. It never contains the
+    URL itself, which can contain credentials.
+    """
 
     target: Target
     state: CheckoutState
     problem: str | None = None
+    work_tree: bool = False
+    origin: str | None = None
 
     @property
     def diagnostic(self) -> Diagnostic | None:
@@ -80,15 +89,22 @@ def inspect_checkout(target: Target, git: Path) -> CheckoutStatus:
     except FileNotFoundError:
         return CheckoutStatus(target, CheckoutState.MISSING)
     except OSError as error:
-        problem: str | None = f"cannot be inspected: {error.strerror or error}"
-    else:
-        try:
-            problem = _existing_problem(target, git)
-        except GitError as error:
-            problem = f"cannot be inspected with Git: {error}"
-    if problem is None:
-        return CheckoutStatus(target, CheckoutState.EXISTING)
-    return CheckoutStatus(target, CheckoutState.CONFLICT, problem)
+        return CheckoutStatus(
+            target,
+            CheckoutState.CONFLICT,
+            f"cannot be inspected: {error.strerror or error}",
+        )
+    work_tree = False
+    origin: str | None = None
+    try:
+        problem = _work_tree_problem(target, git)
+        if problem is None:
+            work_tree = True
+            problem, origin = _origin_problem(target, git)
+    except GitError as error:
+        problem = f"cannot be inspected with Git: {error}"
+    state = CheckoutState.EXISTING if problem is None else CheckoutState.CONFLICT
+    return CheckoutStatus(target, state, problem, work_tree, origin)
 
 
 def count(statuses: Sequence[CheckoutStatus], state: CheckoutState) -> int:
@@ -96,17 +112,14 @@ def count(statuses: Sequence[CheckoutStatus], state: CheckoutState) -> int:
     return sum(1 for status in statuses if status.state is state)
 
 
-def _existing_problem(target: Target, git: Path) -> str | None:
+def _work_tree_problem(target: Target, git: Path) -> str | None:
     path = target.path
     problem = _alias_problem(target)
     if problem is not None:
         return problem
     if not path.is_dir():
         return f"exists but is not a directory; {_MOVE_ASIDE}"
-    problem = _root_problem(path, git)
-    if problem is not None:
-        return problem
-    return _origin_problem(target, git)
+    return _root_problem(path, git)
 
 
 def _alias_problem(target: Target) -> str | None:
@@ -171,20 +184,21 @@ def _root_problem(path: Path, git: Path) -> str | None:
     return None
 
 
-def _origin_problem(target: Target, git: Path) -> str | None:
+def _origin_problem(target: Target, git: Path) -> tuple[str | None, str | None]:
+    """Return the problem with ``origin`` and the identity it reduces to."""
     path = target.path
     listed = query_git(git, path, "remote")
     if listed.returncode != 0:
         return (
             f"cannot list the Git remotes: git remote failed with exit status "
             f"{listed.returncode}"
-        )
+        ), None
     if ORIGIN not in listed.stdout.splitlines():
         return (
             f"is a Git checkout without the remote {ORIGIN!r}; add it with "
             f"'git -C {path} remote add {ORIGIN} {target.url}' if the checkout "
             f"holds {target.repository.identity}"
-        )
+        ), None
     # get-url applies url.<base>.insteadOf rewrites, so the URL is the one
     # that Git would use.
     url = query_git(git, path, "remote", "get-url", ORIGIN)
@@ -192,7 +206,7 @@ def _origin_problem(target: Target, git: Path) -> str | None:
         return (
             f"cannot read the URL of the remote {ORIGIN!r}: git remote get-url "
             f"failed with exit status {url.returncode}"
-        )
+        ), None
     remote = url.stdout
     try:
         identity = parse_remote(remote)
@@ -200,11 +214,11 @@ def _origin_problem(target: Target, git: Path) -> str | None:
         return (
             f"has the remote {ORIGIN!r} {redact_remote(remote)}, which does not "
             f"identify a repository: {error}"
-        )
+        ), None
     if not identity.matches(target.repository):
         return (
             f"has the remote {ORIGIN!r} {redact_remote(remote)}, which identifies "
             f"{identity.identity}, not {target.repository.identity}; "
             f"{_MOVE_ASIDE}"
-        )
-    return None
+        ), identity.identity
+    return None, identity.identity

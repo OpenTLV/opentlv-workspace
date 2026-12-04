@@ -171,13 +171,13 @@ that leaves a gap records it, and the follow-up issue, in the pull request.
 
 ## Integration test ownership
 
-The integration runner and its reports do not exist yet. They are
-implemented in [#9], *Implement pinned repository integration*, and their
-tests are added in the same pull requests as the code, not in advance.
-The suite contains no placeholders for them. The manifest and pin
-validation, the checkout scenarios, and checkout verification are
-implemented. `tests/opentlv_workspace/test_manifest.py` covers the first
-row of the table below with offline positive and negative manifests,
+Pinned integration is implemented in [#9], *Implement pinned repository
+integration*, and its tests are added in the same pull requests as the
+code, not in advance. The suite contains no placeholders for them. The
+manifest and pin validation, the checkout scenarios, checkout
+verification, and the provenance reports are implemented.
+`tests/opentlv_workspace/test_manifest.py` covers the first row of the
+table below with offline positive and negative manifests,
 `tests/opentlv_workspace/test_selection.py` covers the second row, and
 `tests/opentlv_workspace/test_verification.py` covers the third row with
 fixture checkouts that have a wrong origin, another commit, staged,
@@ -186,6 +186,13 @@ cover the non-destructive behavior of selection and verification: they
 take snapshots of developer checkouts and remotes, and check that hooks
 and file system monitors from the configuration do not run and that
 temporary checkouts are removed.
+`tests/opentlv_workspace/test_provenance.py` and
+`tests/test_check_integration.py` cover the last row: passing and failing
+reports of both scenarios checked against the
+[report format](integration.md#report-format), checks that did not run,
+an invalid manifest, a missing Git, a dirty workspace, deterministic
+output, and reports without absolute paths or credentials. The runtime
+integration and the aggregation of reports belong to [#10].
 
 The work in [#9] owns these tests and must cover at least:
 
@@ -315,3 +322,4 @@ Python version that the matrix does not cover.
 
 [Developer Mode]: https://learn.microsoft.com/windows/apps/get-started/enable-your-device-for-development
 [#9]: https://github.com/OpenTLV/opentlv-workspace/issues/9
+[#10]: https://github.com/OpenTLV/opentlv-workspace/issues/10

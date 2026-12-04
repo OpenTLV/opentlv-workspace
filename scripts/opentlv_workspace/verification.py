@@ -16,7 +16,9 @@ Pinned integration uses a checkout only if it passes every check of the
    no untracked files. Ignored files are allowed.
 
 Both pinned integration scenarios use this one contract, and the first
-check that fails is reported. Verification fails closed: a missing path,
+check that fails is reported. :func:`verify` also returns what each check
+observed, so that a provenance report can tell a check that passed from one
+that failed or never ran. Verification fails closed: a missing path,
 a Git command that fails, times out, or prints unexpected output, and a
 mismatch all make the checkout unusable.
 
@@ -37,6 +39,9 @@ from __future__ import annotations
 
 import re
 import subprocess
+from collections.abc import Sequence
+from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 
 from opentlv_workspace.bootstrap import Target
@@ -60,53 +65,147 @@ _STATUS_ENTRY = re.compile(r"(?P<code>[ MTADRCU?!]{2}) (?P<path>.+)", re.DOTALL)
 _ALTERNATIVE = "use the remote scenario"
 
 
-def verify_checkout(target: Target, revision: str, git: Path) -> CheckoutStatus:
+class Check(StrEnum):
+    """A check of checkout verification, in the order the checks run."""
+
+    CHECKOUT = "checkout"
+    ORIGIN = "origin"
+    REVISION = "revision"
+    HIDDEN_CHANGES = "hidden-changes"
+    CLEAN_WORK_TREE = "clean-work-tree"
+
+
+class Outcome(StrEnum):
+    """The outcome of one check."""
+
+    PASSED = "passed"
+    FAILED = "failed"
+    NOT_RUN = "not-run"
+
+
+@dataclass(frozen=True)
+class Verification:
+    """The result of :func:`verify` and what its checks observed.
+
+    ``failed`` is the check that failed, or ``None`` if every check passed.
+    The checks after it did not run. ``origin`` is the identity that the URL
+    of ``origin`` reduces to and ``revision`` the commit at ``HEAD``; each is
+    ``None`` if verification stopped before it could be read.
+    """
+
+    status: CheckoutStatus
+    failed: Check | None = None
+    origin: str | None = None
+    revision: str | None = None
+
+    @property
+    def verified(self) -> bool:
+        """Whether every check passed."""
+        return self.failed is None
+
+    def outcome(self, check: Check) -> Outcome:
+        """Return whether ``check`` passed, failed, or did not run."""
+        return check_outcome(tuple(Check), self.failed, check)
+
+
+def check_outcome(
+    checks: Sequence[Check], failed: Check | None, check: Check
+) -> Outcome:
+    """Return the outcome of ``check`` if the run of ``checks`` stopped at ``failed``.
+
+    The checks run in the order of ``checks`` and stop at the first one that
+    fails, so the checks before ``failed`` passed and those after it did not
+    run. If ``failed`` is ``None``, every check passed.
+    """
+    if failed is None:
+        return Outcome.PASSED
+    position, stop = checks.index(check), checks.index(failed)
+    if position < stop:
+        return Outcome.PASSED
+    return Outcome.FAILED if position == stop else Outcome.NOT_RUN
+
+
+def verify(target: Target, revision: str, git: Path) -> Verification:
     """Verify the checkout of ``target`` against the pinned ``revision``.
 
-    ``git`` is the Git executable. The result is
+    ``git`` is the Git executable. The status is
     :attr:`CheckoutState.EXISTING` only if every check passes,
     :attr:`CheckoutState.MISSING` if nothing exists at the path, and
     :attr:`CheckoutState.CONFLICT` with a ``problem`` that names the first
     check that failed otherwise.
     """
     status = inspect_checkout(target, git)
+    origin = status.origin
     if status.state is not CheckoutState.EXISTING:
-        return status
+        failed = Check.ORIGIN if status.work_tree else Check.CHECKOUT
+        return Verification(status, failed, origin)
     path = target.path
+    actual: str | None = None
+    failed = Check.REVISION
     try:
-        problem = (
-            _revision_problem(path, revision, git)
-            or _hidden_problem(path, git)
-            or _change_problem(path, git)
+        actual, problem = read_head(
+            path, git, f"check out the pinned commit {revision}, or {_ALTERNATIVE}"
         )
+        if actual is not None and actual != revision:
+            problem = (
+                f"is at {actual}, not at the pinned commit {revision}; "
+                f"integration never moves a checkout. Check out the pinned "
+                f"commit, or {_ALTERNATIVE}"
+            )
+        if problem is None:
+            failed = Check.HIDDEN_CHANGES
+            problem = hidden_problem(
+                path,
+                git,
+                f"clear the flags and turn off sparse checkout, or {_ALTERNATIVE}",
+            )
+        if problem is None:
+            failed = Check.CLEAN_WORK_TREE
+            problem = change_problem(
+                path,
+                git,
+                "integration never cleans a checkout. Commit, stash, or move "
+                f"them aside, or {_ALTERNATIVE}",
+            )
     except GitError as error:
         problem = f"cannot be verified with Git: {error}"
     if problem is None:
-        return status
-    return CheckoutStatus(target, CheckoutState.CONFLICT, problem)
+        return Verification(status, None, origin, actual)
+    conflict = CheckoutStatus(
+        target, CheckoutState.CONFLICT, problem, status.work_tree, origin
+    )
+    return Verification(conflict, failed, origin, actual)
 
 
-def _revision_problem(path: Path, revision: str, git: Path) -> str | None:
+def verify_checkout(target: Target, revision: str, git: Path) -> CheckoutStatus:
+    """Verify the checkout of ``target``; see :func:`verify`."""
+    return verify(target, revision, git).status
+
+
+def read_head(path: Path, git: Path, advice: str) -> tuple[str | None, str | None]:
+    """Return the commit at ``HEAD`` of the checkout ``path``, or a problem.
+
+    ``advice`` follows the problem if ``HEAD`` names no commit. A command
+    that cannot run or does not finish raises :class:`GitError`.
+    """
     result = _query(git, path, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
     if result.returncode != 0:
-        return (
+        return None, (
             f"has no commit checked out: git rev-parse failed with exit status "
-            f"{result.returncode}; check out the pinned commit {revision}, or "
-            f"{_ALTERNATIVE}"
+            f"{result.returncode}; {advice}"
         )
     actual = result.stdout.strip()
     if not _OBJECT_NAME.fullmatch(actual):
-        return "cannot be verified: git rev-parse printed unexpected output"
-    if actual != revision:
-        return (
-            f"is at {actual}, not at the pinned commit {revision}; integration "
-            f"never moves a checkout. Check out the pinned commit, or "
-            f"{_ALTERNATIVE}"
-        )
-    return None
+        return None, "cannot be verified: git rev-parse printed unexpected output"
+    return actual, None
 
 
-def _hidden_problem(path: Path, git: Path) -> str | None:
+def hidden_problem(path: Path, git: Path, advice: str) -> str | None:
+    """Return a problem if a tracked path of ``path`` is hidden from Git status.
+
+    ``advice`` follows the problem if paths are marked assume-unchanged or
+    skip-worktree.
+    """
     # ls-files -v tags assume-unchanged entries with a lowercase letter and
     # skip-worktree entries, as in a sparse checkout, with "S".
     result = _query(git, path, "ls-files", "-v", "-z")
@@ -124,12 +223,16 @@ def _hidden_problem(path: Path, git: Path) -> str | None:
     return (
         f"has {_count(len(hidden), 'tracked path')} marked assume-unchanged or "
         f"skip-worktree, such as {hidden[0]!r}, so Git does not report changes "
-        f"to them; clear the flags and turn off sparse checkout, or "
-        f"{_ALTERNATIVE}"
+        f"to them; {advice}"
     )
 
 
-def _change_problem(path: Path, git: Path) -> str | None:
+def change_problem(path: Path, git: Path, advice: str) -> str | None:
+    """Return a problem if ``path`` has uncommitted changes or untracked files.
+
+    Ignored files are allowed. ``advice`` follows the problem if changes are
+    found.
+    """
     # The options override the configuration that would hide untracked
     # files or submodule changes, or add a branch line to the output.
     result = _query(
@@ -162,11 +265,7 @@ def _change_problem(path: Path, git: Path) -> str | None:
         )
         if part
     )
-    return (
-        f"has uncommitted changes: {found}, such as {entries[0][3:]!r}; "
-        f"integration never cleans a checkout. Commit, stash, or move them "
-        f"aside, or {_ALTERNATIVE}"
-    )
+    return f"has uncommitted changes: {found}, such as {entries[0][3:]!r}; {advice}"
 
 
 def _query(git: Path, path: Path, *args: str) -> subprocess.CompletedProcess[str]:
