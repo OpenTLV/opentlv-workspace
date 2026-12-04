@@ -210,6 +210,14 @@ revisions are commits of fixture repositories created with
 local bare repositories. They never fetch the real OpenTLV repositories,
 so the suite stays offline.
 
+[Full integration](integration.md#full-integration), the first part of
+[#10], has two test modules:
+
+| Area | Required coverage | Tests |
+| --- | --- | --- |
+| Scenario orchestration | Both scenarios run in order, each with its own report, and a failed scenario neither stops nor changes the other. Each rule that rejects evidence, including a passed report with a failed check and matching reports that miss a pinned repository, each difference between the reports, and pins that cannot be resolved fail the run. | `test_full_integration.py` runs the orchestration against a fake check that writes chosen reports and exit statuses. |
+| End to end | Passing scenarios, a failed sibling or remote scenario, missing siblings, a dirty workspace, a manifest that pins a branch, and reports that cannot be written give the documented exit status and outcomes. Repeated runs write the same reports, and no checkout or remote changes. | `test_run_full_integration.py` runs `scripts/run_full_integration.py` against the pinned fixtures and checks every report with `report_violations()`. |
+
 ### Limits of the offline tests
 
 The fixtures stand in for GitHub and the managed repositories, so the
