@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added `scripts/run_full_integration.py`, which checks the sibling and the remote pinned integration scenarios in one run and keeps a provenance report for each. It fails unless both scenarios pass, and also when a report is missing, stale, or contradicts its check or the other scenario. (#71)
 - Documented the platform limitations of pinned integration and recorded a passing run of the hosted test matrix. Every provenance report in the tests is now checked against its documented format. (#65)
 - Added `scripts/check_integration.py`, which verifies the checkouts of either pinned integration scenario and writes a JSON provenance report with the workspace revision, the pinned and actual revision of each repository, and the outcome of each check. A run that cannot verify the workspace or a checkout still writes its report and exits with a non-zero status. (#64)
 - Pinned integration now uses a checkout only if its `origin` identifies the repository, it is at the pinned commit, and it has no uncommitted changes or untracked files, in both checkout scenarios. A checkout that fails is reported and never changed. (#63)

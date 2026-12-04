@@ -13,6 +13,8 @@ multi-root editor workspace, and the
 revisions. `scripts/bootstrap.py` clones the managed repositories that
 are missing, and `scripts/check_integration.py` verifies the checkouts at
 the pinned revisions and writes a provenance report.
+`scripts/run_full_integration.py` runs that check for both checkout
+scenarios and fails unless both pass with consistent reports.
 
 The managed repositories are cloned next to this checkout, and
 `opentlv.code-workspace` opens them together in VS Code. To set up the

@@ -11,7 +11,8 @@ tests exactly these commits, so two runs from the same workspace revision
 use the same component sources. This document defines the file format, the
 rules that validation enforces, how the workspace revision is recorded,
 which checkouts integration uses, the provenance report that records them,
-and how pins are reviewed and changed.
+how full integration checks both scenarios, and how pins are reviewed and
+changed.
 
 The manifest is separate from developer bootstrap. Bootstrap prepares
 checkouts on whatever branch a contributor works on and never reads the
@@ -123,8 +124,10 @@ Both scenarios accept a checkout only if it passes the same
 [checkout verification](#checkout-verification). The scenarios are
 implemented in `scripts/opentlv_workspace/selection.py`.
 `scripts/check_integration.py` runs either of them and writes a
-[provenance report](#provenance-reports). Building and testing the
-components at the pinned revisions is not part of it; that belongs to
+[provenance report](#provenance-reports), and
+`scripts/run_full_integration.py` runs both in
+[full integration](#full-integration). Building and testing the
+components at the pinned revisions is not part of either; that belongs to
 [#10].
 
 ### Sibling scenario
@@ -413,6 +416,106 @@ the absolute paths.
 removing, or renaming a key, adding a value to `status` or to a check
 outcome, or changing what a value means requires a new version. A consumer
 rejects a version that it does not support.
+
+## Full integration
+
+`scripts/run_full_integration.py` runs the [check](#running-a-check) of
+both checkout scenarios, sibling first and remote second, and accepts the
+result only if the evidence of both is complete and consistent. It runs
+the existing check and repeats none of its checkout logic. Runtime smoke
+tests of the components, an aggregated report, and a hosted workflow are
+not part of it; they belong to [#10].
+
+### Running full integration
+
+Run it from any directory:
+
+```sh
+python scripts/run_full_integration.py
+python scripts/run_full_integration.py --transport ssh
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--transport https` or `--transport ssh` | The transport of the remote URLs in the remote scenario. The default is HTTPS. |
+| `--output DIR` | Where to write the reports. The default is `build/integration/full` in the host checkout, which Git ignores. |
+| `--git PATH` | The Git executable. The default is found on the absolute `PATH` directories. |
+| `--root PATH` | The host checkout. The default is the checkout of the script. |
+
+Each scenario runs in its own process, with the interpreter that runs the
+script and this command:
+
+```sh
+python scripts/check_integration.py <scenario> --root <host checkout> --transport <transport> --report <output>/<scenario>.json
+```
+
+`--git` is passed on when it is given. The same command reproduces one
+scenario on its own. The output of each check appears under a heading such
+as `== Scenario 1 of 2: sibling ==`. A failed scenario never stops the
+next one, and neither check reads the report of the other, so each
+scenario keeps its own outcome and report.
+
+Both scenarios check the same host checkout, which must stay free of
+untracked files. Choose an `--output` directory outside the host checkout
+or one that Git ignores, as it ignores `build/`. Otherwise the remote
+scenario finds the report of the sibling scenario and fails the
+[workspace revision](#workspace-revision) check.
+
+### Scenario outcomes
+
+Full integration gives each scenario one outcome:
+
+| Outcome | Meaning |
+| --- | --- |
+| `passed` | The check exited with status `0`, and its report says `passed`. |
+| `failed` | The check exited with status `1`, and its report says `failed` and records why. |
+| `rejected` | The evidence of the scenario is missing or cannot be trusted. |
+
+Before a scenario runs, its report from an earlier run is removed, so a
+check that writes no report is never credited with an old one. If the old
+report cannot be removed, the scenario is rejected and not run.
+
+The evidence of a scenario is rejected if:
+
+- The check cannot be started, or exits with a status other than `0` or
+  `1`.
+- It writes no report, or the report is not a JSON object encoded in UTF-8.
+- The `schema` or `schema_version` of the report is not the one this
+  document describes, or a value that these rules read is missing or has
+  the wrong type.
+- The report names another scenario, or its `status` is neither
+  `"passed"` nor `"failed"`.
+- The `status` does not match the exit status.
+- The report says `"passed"`, but the workspace or a repository is not
+  `"verified"`, the actual repository or revision of a repository differs
+  from the expected one, no workspace revision or no repository is
+  recorded, or a problem is listed.
+- The report says `"failed"` but lists no problem.
+
+The reports that are not rejected must also record the same workspace
+revision and the same pinned repositories and revisions, in the same
+order. A difference fails the run as a problem across the scenarios.
+
+The script prints the outcome of each scenario with the exit status of its
+check and the path of its report, and one `error:` line on standard error
+for each rejected piece of evidence and each difference.
+
+| Exit status | Meaning |
+| --- | --- |
+| `0` | Both scenarios passed, their evidence was accepted, and their reports agree. |
+| `1` | A scenario failed, its evidence was rejected, or the reports disagree. |
+| `2` | Usage error. No scenario runs, and no report is written or removed. |
+
+### What full integration changes
+
+Full integration writes only the report of each scenario into its output
+directory, replacing the reports of an earlier run. The checks change
+nothing else: the sibling scenario only inspects the existing checkouts,
+and the remote scenario removes its temporary directory before its check
+exits, also after a failure. Remotes are only read. The reports are kept
+after a failure, and the [sensitive data](#sensitive-data) rules of the
+check apply to them unchanged. As with the check, the console output keeps
+absolute paths and is meant for the person who runs the script.
 
 ## Platform limitations
 
