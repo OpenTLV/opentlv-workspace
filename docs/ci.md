@@ -96,6 +96,24 @@ python scripts/run_tests.py --python <version>
 - **All results.** `fail-fast` is off, so one failing combination does not
   cancel the others, and every combination reports its own result.
 
+#### Runner capacity
+
+GitHub has limited capacity for hosted macOS arm64 runners. A job that no
+runner acquires is cancelled when its 15-minute time limit ends, with the
+annotation *The job was not acquired by Runner of type hosted even after
+multiple attempts*. The cancelled job has no steps and no log, and the
+aggregate `tests` check fails, because it requires every combination to
+succeed. This happened to several `macos-15` jobs on 2026-12-03, while the
+same jobs passed in about one minute when a runner acquired them.
+
+A cancelled job without steps is not a test result. Re-run the failed jobs
+of the run, and record the run in the
+[hosted matrix](testing.md#hosted-matrix) record only once every
+combination has passed. Never make the `tests` check ignore a cancelled
+combination, because a cancellation can also hide a hanging test. A job
+that has steps and was cancelled by its time limit is a test failure and
+must be investigated.
+
 ### Workflow analyzers
 
 The `workflow-analyzers` job checks every `.yml` and `.yaml` file in
@@ -264,6 +282,8 @@ run is not a CI result. Report it as local validation in the pull request.
 - The matrix covers one runner image per operating system: Windows Server
   2025 and Ubuntu 24.04 on x86-64, and macOS 15 on arm64. Other
   architectures and operating system versions are not run in CI.
+- A `macos-15` job can be cancelled before it starts when no hosted runner
+  is available. See [runner capacity](#runner-capacity).
 - actionlint runs without ShellCheck and Pyflakes, so `run` scripts are
   not checked for shell or Python errors.
 - CodeQL runs through GitHub's default setup, not a workflow in this

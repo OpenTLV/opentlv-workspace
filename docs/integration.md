@@ -327,8 +327,10 @@ change between runs.
 Each check is `"passed"`, `"failed"`, or `"not-run"`. The checks stop at the
 first failure, so the checks after it are `"not-run"`. A check that did not
 run is never reported as passed, and a value that was not read is `null`,
-never a guess. A consumer must treat a report as successful only if
-`status` is `"passed"`.
+never a guess. A failed report lists at least one problem under
+`problems`, and the `problem` of the workspace and of each repository
+entry is listed there as well, with the same message. A consumer must
+treat a report as successful only if `status` is `"passed"`.
 
 #### Example
 
@@ -411,6 +413,24 @@ the absolute paths.
 removing, or renaming a key, adding a value to `status` or to a check
 outcome, or changing what a value means requires a new version. A consumer
 rejects a version that it does not support.
+
+## Platform limitations
+
+Pinned integration uses only Git and the Python standard library and runs
+on Windows, Linux, and macOS. The [test matrix](ci.md#test-matrix) verifies
+it there with fixture repositories, within the
+[limits of the offline tests](testing.md#limits-of-the-offline-tests).
+These limitations apply:
+
+| Area | Limitation |
+| --- | --- |
+| Object format | Only SHA-1 repositories are supported. A SHA-256 commit name cannot be pinned. |
+| Remote scenario | Needs network access to the host of each repository, and the server must allow fetching a commit by its SHA, as GitHub does for commits reachable from a branch. Git never prompts for credentials. |
+| Long paths on Windows | Git for Windows refuses paths longer than 260 characters unless `core.longpaths` is enabled. The remote scenario checks out under the system temporary directory, which lengthens every path; set `TMPDIR` to a shorter directory if a checkout fails for this reason. |
+| Open files on Windows | The temporary directory cannot be removed while another process, such as an antivirus scanner or a search indexer, holds a file in it. The run fails and names the directory, which can then be removed by hand. |
+| Links | A sibling checkout that is a symbolic link or, on Windows, a directory junction is reported as an alias and never used. |
+| Case-insensitive file systems | On the default file systems of Windows and macOS, a sibling checkout whose name differs from the inventory only in case is reported as a conflict and never used. |
+| Report paths | Locations keep the path separator of the platform, `\` on Windows. Reports of the same run on Windows and on Linux or macOS therefore differ; compare reports from the same platform. |
 
 ## Ordering
 
