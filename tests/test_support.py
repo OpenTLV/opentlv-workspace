@@ -5,11 +5,13 @@
 
 from __future__ import annotations
 
+import copy
 import os
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 from tests.support import (
@@ -19,6 +21,7 @@ from tests.support import (
     isolate_git,
     make_checkout,
     make_remote,
+    report_violations,
     run_git,
     write_text,
 )
@@ -167,6 +170,173 @@ class IsolateGitTest(unittest.TestCase):
             make_checkout(directory / "checkout")
         self.assertFalse(directory.exists())
         self.assertEqual(Path.cwd(), cwd)
+
+
+PINNED = "1" * 40
+FOUND = "2" * 40
+
+
+def passed_report() -> dict[str, Any]:
+    """Return a passing report with one repository in the documented format."""
+    return {
+        "schema": "opentlv-integration-provenance",
+        "schema_version": 1,
+        "status": "passed",
+        "scenario": "sibling",
+        "workspace": {
+            "revision": "3" * 40,
+            "status": "verified",
+            "checks": {
+                "checkout": "passed",
+                "revision": "passed",
+                "hidden-changes": "passed",
+                "clean-work-tree": "passed",
+            },
+            "problem": None,
+        },
+        "repositories": [
+            {
+                "directory": "opentlv",
+                "expected": {
+                    "repository": "github.com/OpenTLV/opentlv",
+                    "revision": PINNED,
+                },
+                "actual": {
+                    "repository": "github.com/OpenTLV/opentlv",
+                    "revision": PINNED,
+                },
+                "status": "verified",
+                "checks": {
+                    "checkout": "passed",
+                    "origin": "passed",
+                    "revision": "passed",
+                    "hidden-changes": "passed",
+                    "clean-work-tree": "passed",
+                },
+                "problem": None,
+            }
+        ],
+        "problems": [],
+    }
+
+
+def failed_report() -> dict[str, Any]:
+    """Return the passing report with its repository at another commit."""
+    report = passed_report()
+    entry = report["repositories"][0]
+    message = f"is at {FOUND}, not at the pinned commit {PINNED}"
+    entry["actual"]["revision"] = FOUND
+    entry["status"] = "failed"
+    entry["checks"].update(
+        {
+            "revision": "failed",
+            "hidden-changes": "not-run",
+            "clean-work-tree": "not-run",
+        }
+    )
+    entry["problem"] = message
+    report["status"] = "failed"
+    report["problems"] = [
+        {
+            "source": "github.com/OpenTLV/opentlv",
+            "location": "<checkouts>/opentlv",
+            "message": message,
+        }
+    ]
+    return report
+
+
+class ReportViolationsTest(unittest.TestCase):
+    """The report check must reject every report that breaks the format."""
+
+    def assertRejected(self, report: dict[str, Any], expected: str) -> None:
+        violations = report_violations(report)
+        self.assertTrue(
+            any(expected in item for item in violations),
+            f"{expected!r} not in {violations}",
+        )
+
+    def test_documented_reports_are_accepted(self) -> None:
+        self.assertEqual(report_violations(passed_report()), [])
+        self.assertEqual(report_violations(failed_report()), [])
+
+    def test_keys_and_their_order(self) -> None:
+        report = passed_report()
+        del report["problems"]
+        self.assertRejected(report, "report: has keys")
+        report = passed_report()
+        report["workspace"] = dict(reversed(list(report["workspace"].items())))
+        self.assertRejected(report, "workspace: has keys")
+        report = passed_report()
+        report["repositories"][0]["extra"] = True
+        self.assertRejected(report, "repositories[0]: has keys")
+        self.assertRejected([], "report: is not an object")
+
+    def test_values(self) -> None:
+        cases = {
+            "schema": ("schema", "other"),
+            "schema_version": ("schema_version", True),
+            "status: 'ok'": ("status", "ok"),
+            "scenario": ("scenario", "local"),
+        }
+        for expected, (key, value) in cases.items():
+            with self.subTest(key=key):
+                report = passed_report()
+                report[key] = value
+                self.assertRejected(report, expected)
+        report = passed_report()
+        report["workspace"]["revision"] = "HEAD"
+        self.assertRejected(report, "workspace.revision: 'HEAD' is not a full SHA")
+        report = passed_report()
+        report["repositories"][0]["expected"]["revision"] = PINNED[:7]
+        self.assertRejected(report, "expected.revision: is not a full SHA")
+        report = passed_report()
+        report["repositories"][0]["checks"]["origin"] = "skipped"
+        self.assertRejected(report, "has an outcome that is not documented")
+
+    def test_checks_stop_at_the_first_failure(self) -> None:
+        report = failed_report()
+        report["repositories"][0]["checks"]["clean-work-tree"] = "passed"
+        self.assertRejected(report, "a check ran after a failed check")
+
+    def test_status_must_agree_with_checks_and_problems(self) -> None:
+        report = failed_report()
+        report["status"] = "passed"
+        self.assertRejected(report, "status: is passed")
+        report = passed_report()
+        report["status"] = "failed"
+        self.assertRejected(report, "status: is failed, but every check passed")
+        report = failed_report()
+        report["repositories"][0]["status"] = "verified"
+        self.assertRejected(report, "is verified, but a check did not pass")
+        report = passed_report()
+        report["repositories"][0]["actual"]["revision"] = FOUND
+        self.assertRejected(report, "actual differs from expected")
+        report = passed_report()
+        report["repositories"] = []
+        self.assertRejected(report, "status: is passed")
+
+    def test_problems_must_be_listed(self) -> None:
+        report = failed_report()
+        report["problems"] = []
+        self.assertRejected(report, "problem: is not listed under problems")
+        self.assertRejected(report, "problems: is empty, but the run failed")
+        report = failed_report()
+        report["repositories"][0]["problem"] = None
+        self.assertRejected(report, "failed without a problem")
+
+    def test_not_checked_evidence_records_nothing(self) -> None:
+        report = failed_report()
+        entry = report["repositories"][0]
+        entry["status"] = "not-checked"
+        self.assertRejected(report, "is not checked, but a check ran")
+        self.assertRejected(report, "actual: is recorded, but nothing was checked")
+
+    def test_reports_are_not_changed(self) -> None:
+        report = failed_report()
+        before = copy.deepcopy(report)
+        report_violations(report)
+        self.assertEqual(report, before)
 
 
 if __name__ == "__main__":

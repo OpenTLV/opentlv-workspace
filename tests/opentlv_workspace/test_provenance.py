@@ -46,6 +46,7 @@ from tests.support import (
     make_checkout,
     make_pinned_workspace,
     manifest_text,
+    report_violations,
     run_git,
     snapshot,
     write_text,
@@ -108,9 +109,13 @@ class _ProvenanceTest(unittest.TestCase):
         return collect_evidence(self.host, scenario, Transport.SSH, **options)
 
     def report(self, scenario: Scenario, **options: Any) -> dict[str, Any]:
-        report = build_report(self.collect(scenario, **options))
-        # Every report is plain JSON data.
+        return self.build(self.collect(scenario, **options))
+
+    def build(self, evidence: Evidence) -> dict[str, Any]:
+        report = build_report(evidence)
+        # Every report is plain JSON data in the documented format.
         self.assertEqual(json.loads(render_report(report)), report)
+        self.assertEqual(report_violations(report), [])
         return report
 
     def entry(self, report: dict[str, Any], directory: str) -> dict[str, Any]:
@@ -178,7 +183,7 @@ class SiblingProvenanceTest(_ProvenanceTest):
         evidence = self.collect(Scenario.SIBLING)
         self.assertTrue(evidence.passed, evidence.diagnostics)
         self.assertEqual(evidence.directory, self.workspace.parent)
-        self.assertPassed(build_report(evidence), Scenario.SIBLING)
+        self.assertPassed(self.build(evidence), Scenario.SIBLING)
 
     def test_failed_checks_record_what_was_observed(self) -> None:
         paths = self.workspace.make_siblings()
@@ -257,7 +262,7 @@ class SiblingProvenanceTest(_ProvenanceTest):
         run_git("remote", "remove", "origin", cwd=paths["opentlv"])
         evidence = self.collect(Scenario.SIBLING)
         self.assertIn(str(paths["opentlv"]), str(evidence.diagnostics[0]))
-        report = build_report(evidence)
+        report = self.build(evidence)
         self.assertIn(
             f"git -C <checkouts>{os.sep}opentlv remote add origin",
             self.entry(report, "opentlv")["problem"],
@@ -285,7 +290,7 @@ class SiblingProvenanceTest(_ProvenanceTest):
             self.host, Scenario.SIBLING, git=None, search_path=""
         )
         self.assertFalse(evidence.passed)
-        report = build_report(evidence)
+        report = self.build(evidence)
         self.assertEqual(report["workspace"]["status"], "not-checked")
         self.assertIsNone(report["workspace"]["revision"])
         self.assertEqual(
@@ -325,7 +330,7 @@ class RemoteProvenanceTest(_ProvenanceTest):
         before = snapshot(self.workspace.parent)
         evidence = self.collect(Scenario.REMOTE)
         self.assertTrue(evidence.passed, evidence.diagnostics)
-        self.assertPassed(build_report(evidence), Scenario.REMOTE)
+        self.assertPassed(self.build(evidence), Scenario.REMOTE)
         self.assertEqual(os.listdir(self.temporary), [])
         self.assertEqual(snapshot(self.workspace.parent), before)
 
@@ -392,7 +397,7 @@ class RemoteProvenanceTest(_ProvenanceTest):
         for item in os.listdir(self.temporary):
             remove_tree(self.temporary / item)
         self.assertFalse(evidence.passed)
-        report = build_report(evidence)
+        report = self.build(evidence)
         self.assertEqual(
             [item["status"] for item in report["repositories"]],
             ["verified", "verified"],

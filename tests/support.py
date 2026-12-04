@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -465,3 +466,217 @@ def make_pinned_workspace(
     run_git("init", "--quiet", "--initial-branch=main", cwd=host)
     commit_all(host, "Add fixture workspace")
     return PinnedWorkspace(host, remotes, sources, revisions)
+
+
+# The provenance report format of docs/integration.md, written out here
+# instead of imported, so that a change to the code that the document does
+# not describe fails the tests.
+REPORT_KEYS = (
+    "schema",
+    "schema_version",
+    "status",
+    "scenario",
+    "workspace",
+    "repositories",
+    "problems",
+)
+REPORT_SCHEMA = "opentlv-integration-provenance"
+REPORT_SCHEMA_VERSION = 1
+WORKSPACE_KEYS = ("revision", "status", "checks", "problem")
+WORKSPACE_CHECKS = ("checkout", "revision", "hidden-changes", "clean-work-tree")
+REPOSITORY_KEYS = ("directory", "expected", "actual", "status", "checks", "problem")
+REPOSITORY_CHECKS = (
+    "checkout",
+    "origin",
+    "revision",
+    "hidden-changes",
+    "clean-work-tree",
+)
+IDENTITY_KEYS = ("repository", "revision")
+PROBLEM_KEYS = ("source", "location", "message")
+HOST_CHECKOUT_SOURCE = "host checkout"
+_SHA = re.compile(r"[0-9a-f]{40}")
+# The checks stop at the first failure: passed checks, then at most one
+# failed check, then checks that did not run.
+_OUTCOMES = re.compile(r"P*F?N*")
+_OUTCOME_CODES = {"passed": "P", "failed": "F", "not-run": "N"}
+
+
+def report_violations(report: object) -> list[str]:
+    """Return how ``report`` breaks the documented provenance report format.
+
+    The report is the parsed JSON of ``scripts/check_integration.py``. Each
+    violation names the key and the rule, and an empty list means that the
+    report follows the "Report format" section of docs/integration.md:
+    the keys and their order, the values, the order of the checks, and the
+    agreement between the status of the run, the status of each entry, its
+    checks, and the problems. The test still checks what the report says.
+    """
+    found: list[str] = []
+    if not _has_keys(found, "report", report, REPORT_KEYS):
+        return found
+    assert isinstance(report, dict)
+    if report["schema"] != REPORT_SCHEMA:
+        found.append(f"schema: {report['schema']!r} is not {REPORT_SCHEMA!r}")
+    version = report["schema_version"]
+    if type(version) is not int or version != REPORT_SCHEMA_VERSION:
+        found.append(f"schema_version: {version!r} is not {REPORT_SCHEMA_VERSION}")
+    if report["status"] not in ("passed", "failed"):
+        found.append(f"status: {report['status']!r} is not passed or failed")
+    if report["scenario"] not in ("sibling", "remote"):
+        found.append(f"scenario: {report['scenario']!r} is not sibling or remote")
+
+    problems = report["problems"]
+    messages: list[tuple[object, object]] = []
+    if not isinstance(problems, list):
+        found.append("problems: is not a list")
+        problems = []
+    for index, problem in enumerate(problems):
+        name = f"problems[{index}]"
+        if not _has_keys(found, name, problem, PROBLEM_KEYS):
+            continue
+        if not _is_text(problem["source"]):
+            found.append(f"{name}.source: is not a non-empty string")
+        if problem["location"] is not None and not _is_text(problem["location"]):
+            found.append(f"{name}.location: is not null or a non-empty string")
+        if not _is_text(problem["message"]):
+            found.append(f"{name}.message: is not a non-empty string")
+        messages.append((problem["source"], problem["message"]))
+
+    workspace = report["workspace"]
+    workspace_verified = False
+    if _has_keys(found, "workspace", workspace, WORKSPACE_KEYS):
+        workspace_verified = workspace["status"] == "verified"
+        _check_evidence(found, "workspace", workspace, WORKSPACE_CHECKS)
+        revision = workspace["revision"]
+        if revision is not None and not _is_sha(revision):
+            found.append(f"workspace.revision: {revision!r} is not a full SHA")
+        if workspace_verified and revision is None:
+            found.append("workspace.revision: is null, but the workspace is verified")
+        if workspace["status"] == "not-checked" and revision is not None:
+            found.append("workspace.revision: is set, but no check ran")
+        _check_listed(
+            found, "workspace", (HOST_CHECKOUT_SOURCE, workspace["problem"]), messages
+        )
+
+    entries = report["repositories"]
+    all_verified = False
+    if not isinstance(entries, list):
+        found.append("repositories: is not a list")
+    else:
+        all_verified = bool(entries)
+        directories: set[object] = set()
+        for index, item in enumerate(entries):
+            name = f"repositories[{index}]"
+            if not _has_keys(found, name, item, REPOSITORY_KEYS):
+                all_verified = False
+                continue
+            all_verified = all_verified and item["status"] == "verified"
+            directory = item["directory"]
+            if not _is_text(directory):
+                found.append(f"{name}.directory: is not a non-empty string")
+            elif directory in directories:
+                found.append(f"{name}.directory: {directory!r} is listed twice")
+            directories.add(directory)
+            _check_repository(found, name, item)
+            if isinstance(item["expected"], dict):
+                source = item["expected"].get("repository")
+                _check_listed(found, name, (source, item["problem"]), messages)
+
+    should_pass = workspace_verified and all_verified and not problems
+    if report["status"] == "passed" and not should_pass:
+        found.append(
+            "status: is passed, but not every check passed or a problem is listed"
+        )
+    if report["status"] == "failed" and should_pass:
+        found.append("status: is failed, but every check passed")
+    if report["status"] == "failed" and not problems:
+        found.append("problems: is empty, but the run failed")
+    return found
+
+
+def _has_keys(
+    found: list[str], name: str, value: object, keys: tuple[str, ...]
+) -> bool:
+    if not isinstance(value, dict):
+        found.append(f"{name}: is not an object")
+        return False
+    if tuple(value) != keys:
+        found.append(f"{name}: has keys {list(value)}, not {list(keys)}")
+        return False
+    return True
+
+
+def _is_text(value: object) -> bool:
+    return isinstance(value, str) and bool(value)
+
+
+def _is_sha(value: object) -> bool:
+    return isinstance(value, str) and _SHA.fullmatch(value) is not None
+
+
+def _check_evidence(
+    found: list[str], name: str, value: dict[str, object], checks: tuple[str, ...]
+) -> None:
+    """Check the status, checks, and problem of the workspace or an entry."""
+    status = value["status"]
+    if status not in ("verified", "failed", "not-checked"):
+        found.append(f"{name}.status: {status!r} is not a documented status")
+        return
+    outcomes = value["checks"]
+    if not _has_keys(found, f"{name}.checks", outcomes, checks):
+        return
+    assert isinstance(outcomes, dict)
+    if any(item not in _OUTCOME_CODES for item in outcomes.values()):
+        found.append(f"{name}.checks: has an outcome that is not documented")
+        return
+    codes = "".join(_OUTCOME_CODES[item] for item in outcomes.values())
+    if _OUTCOMES.fullmatch(codes) is None:
+        found.append(f"{name}.checks: a check ran after a failed check")
+    problem = value["problem"]
+    if problem is not None and not _is_text(problem):
+        found.append(f"{name}.problem: is not null or a non-empty string")
+    if status == "verified" and (set(codes) != {"P"} or problem is not None):
+        found.append(f"{name}: is verified, but a check did not pass")
+    if status == "failed" and problem is None:
+        found.append(f"{name}: failed without a problem")
+    if status == "failed" and "P" in codes and "F" not in codes:
+        # A failure either fails a check or happens before any check runs.
+        found.append(f"{name}: failed, but no check failed")
+    if status == "not-checked" and (set(codes) - {"N"} or problem is not None):
+        found.append(f"{name}: is not checked, but a check ran")
+
+
+def _check_repository(found: list[str], name: str, item: dict[str, object]) -> None:
+    _check_evidence(found, name, item, REPOSITORY_CHECKS)
+    expected, actual = item["expected"], item["actual"]
+    if _has_keys(found, f"{name}.expected", expected, IDENTITY_KEYS):
+        assert isinstance(expected, dict)
+        if not _is_text(expected["repository"]):
+            found.append(f"{name}.expected.repository: is not a non-empty string")
+        if not _is_sha(expected["revision"]):
+            found.append(f"{name}.expected.revision: is not a full SHA")
+    if _has_keys(found, f"{name}.actual", actual, IDENTITY_KEYS):
+        assert isinstance(actual, dict)
+        if actual["repository"] is not None and not _is_text(actual["repository"]):
+            found.append(f"{name}.actual.repository: is not null or a string")
+        if actual["revision"] is not None and not _is_sha(actual["revision"]):
+            found.append(f"{name}.actual.revision: is not null or a full SHA")
+        if item["status"] == "verified" and actual != expected:
+            found.append(f"{name}: is verified, but actual differs from expected")
+        if item["status"] == "not-checked" and actual != {
+            "repository": None,
+            "revision": None,
+        }:
+            found.append(f"{name}.actual: is recorded, but nothing was checked")
+
+
+def _check_listed(
+    found: list[str],
+    name: str,
+    problem: tuple[object, object],
+    messages: list[tuple[object, object]],
+) -> None:
+    """Check that the problem of ``name`` is also listed under ``problems``."""
+    if problem[1] is not None and problem not in messages:
+        found.append(f"{name}.problem: is not listed under problems")

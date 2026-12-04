@@ -143,6 +143,9 @@ checkouts, and the contributor's home directory.
 - **Time limits.** Fixture Git commands stop after
   `FIXTURE_TIMEOUT_SECONDS`, so a command that waits for input or the
   network fails the test instead of hanging the suite.
+- **Provenance reports.** Check every report that a test produces with
+  `report_violations()`, and expect an empty list, before checking what
+  the report says. See [integration test ownership](#integration-test-ownership).
 
 Add a helper to `tests/support.py` when two test modules need the same
 fixture, and test the helper in `tests/test_support.py` if it isolates or
@@ -171,45 +174,61 @@ that leaves a gap records it, and the follow-up issue, in the pull request.
 
 ## Integration test ownership
 
-Pinned integration is implemented in [#9], *Implement pinned repository
-integration*, and its tests are added in the same pull requests as the
-code, not in advance. The suite contains no placeholders for them. The
-manifest and pin validation, the checkout scenarios, checkout
-verification, and the provenance reports are implemented.
-`tests/opentlv_workspace/test_manifest.py` covers the first row of the
-table below with offline positive and negative manifests,
-`tests/opentlv_workspace/test_selection.py` covers the second row, and
-`tests/opentlv_workspace/test_verification.py` covers the third row with
-fixture checkouts that have a wrong origin, another commit, staged,
-unstaged, untracked, or hidden changes, or failing Git commands. Both also
-cover the non-destructive behavior of selection and verification: they
-take snapshots of developer checkouts and remotes, and check that hooks
-and file system monitors from the configuration do not run and that
-temporary checkouts are removed.
-`tests/opentlv_workspace/test_provenance.py` and
-`tests/test_check_integration.py` cover the last row: passing and failing
-reports of both scenarios checked against the
-[report format](integration.md#report-format), checks that did not run,
-an invalid manifest, a missing Git, a dirty workspace, deterministic
-output, and reports without absolute paths or credentials. The runtime
-integration and the aggregation of reports belong to [#10].
+Pinned integration was implemented in [#9], *Implement pinned repository
+integration*. Its tests were added in the same pull requests as the code,
+and the suite contains no placeholders for them. The runtime integration
+and the aggregation of reports belong to [#10], which adds its own tests.
 
-The work in [#9] owns these tests and must cover at least:
+Every area below has positive and negative tests. The module tests call
+the code directly, and `tests/test_check_integration.py` runs
+`scripts/check_integration.py` end to end, as a contributor or CI job
+would:
 
-| Area | Required coverage |
-| --- | --- |
-| Manifest and pins | A valid manifest is accepted. A manifest that names a repository outside the inventory, misses one, pins one twice or in another spelling, or has a malformed, abbreviated, mutable, or missing revision is rejected with a diagnostic. |
-| Checkout selection | The sibling scenario and the isolated remote checkout scenario each resolve exactly the managed repositories that the manifest pins. |
-| Verification | A checkout with the wrong `origin`, uncommitted changes, or a revision other than the pinned one fails, and the failure names the repository and the reason. |
-| Non-destructive behavior | A snapshot before and after shows that no developer checkout was changed, including on failure. |
-| Reports | A report records the workspace revision as execution identity and the actual revision of each repository, and stays valid for both scenarios and for failed runs. |
+| Area | Required coverage | Tests |
+| --- | --- | --- |
+| Manifest and pins | A valid manifest is accepted. A manifest that names a repository outside the inventory, misses one, pins one twice or in another spelling, or has a malformed, abbreviated, mutable, or missing revision is rejected with a diagnostic. | `test_manifest.py`. `test_check_inventory.py` and `test_check_integration.py` run the scripts with a branch as pin. |
+| Checkout selection | The sibling scenario and the isolated remote checkout scenario each resolve exactly the managed repositories that the manifest pins. | `test_selection.py`. `test_check_integration.py` checks that both scenarios report the same evidence for the same pins. |
+| Verification | A checkout with the wrong `origin`, uncommitted changes, or a revision other than the pinned one fails, and the failure names the repository and the reason. | `test_verification.py`, also for hidden changes and failing Git commands, and `test_check_integration.py`. |
+| Non-destructive behavior | A snapshot before and after shows that no developer checkout or remote was changed, including on failure, and that no hook or file system monitor from the configuration ran. | `test_selection.py`, `test_verification.py`, `test_provenance.py`, and `test_check_integration.py`. |
+| Cleanup | The remote scenario removes its temporary directory after success and failure, including read-only files and links, and names the directory if it cannot be removed. | `test_selection.py`. `test_check_integration.py` points the system temporary directory of the script into the test directory and checks that it is empty after every run. |
+| Reports | A report records the workspace revision as execution identity and the actual revision of each repository, follows the [report format](integration.md#report-format) for both scenarios and for failed runs, is deterministic, and contains no absolute path or credential. | `test_provenance.py` and `test_check_integration.py`. |
+| Offline | No test contacts a server. | `test_support.py`. `test_check_integration.py` runs the remote scenario with the default HTTPS transport, which the isolated Git refuses before it connects. |
+
+Every report that these tests produce is also checked with
+`report_violations()` from `tests/support.py`. It encodes the documented
+report format independently of `scripts/opentlv_workspace/provenance.py`:
+the keys and their order, the values, the order of the checks, and the
+agreement between the status of the run, the status of each entry, its
+checks, and the listed problems. A change to the report that the
+documentation does not describe therefore fails the suite.
+`tests/test_support.py` tests the check itself with valid and broken
+reports.
 
 These tests follow the [fixture conventions](#fixture-conventions): pinned
 revisions are commits of fixture repositories created with
 `make_checkout()` and `make_remote()`, and remote checkouts are fetched from
 local bare repositories. They never fetch the real OpenTLV repositories,
-so the suite stays offline. Validating the real pins against GitHub
-belongs to a CI workflow, not to the unit test suite.
+so the suite stays offline.
+
+### Limits of the offline tests
+
+The fixtures stand in for GitHub and the managed repositories, so the
+suite does not exercise:
+
+- **HTTPS and real servers.** Remote checkouts are fetched over a fake SSH
+  command from local bare repositories that allow fetching any reachable
+  commit, as GitHub does. HTTPS fetches, credentials, proxies, and the
+  server's actual fetch-by-SHA support are not exercised. Checking the real
+  pins against GitHub belongs to a CI workflow in [#10].
+- **Repository content.** Each fixture repository holds one commit with
+  one file. Large fetches, long paths on Windows, Git LFS, submodule
+  content, and line-ending conversion of the managed repositories are not
+  exercised. Time limits are tested with a mocked command, not with a slow
+  server.
+- **Other Git versions and object formats.** The suite runs with the Git
+  of each platform, recorded in the [validation record](#validation-record).
+  SHA-256 repositories are rejected by manifest validation and never
+  created.
 
 ## Hosted CI
 
@@ -279,10 +298,14 @@ run reports two.
 ### Local runs
 
 Each run used `python scripts/run_tests.py --python <version>`, offline,
-from a checkout that contains this document. The suite has 215 tests.
+from a checkout that contains this document. The suite has 377 tests.
 
 | Date | Platform | Python | Git | Result |
 | --- | --- | --- | --- | --- |
+| 2026-12-04 | Windows 10 22H2 (10.0.19045), x86-64, NTFS | CPython 3.11.9 | 2.56.1.windows.1 | 372 passed, 5 skipped as expected |
+| 2026-12-04 | Windows 10 22H2 (10.0.19045), x86-64, NTFS | CPython 3.14.10 | 2.56.1.windows.1 | 372 passed, 5 skipped as expected |
+| 2026-12-04 | Windows 10 22H2 (10.0.19045), x86-64, NTFS | CPython 3.15.2 | 2.56.1.windows.1 | 372 passed, 5 skipped as expected |
+| 2026-12-04 | Ubuntu 26.04.1 LTS on WSL 2, x86-64, tmpfs temporary directory | CPython 3.14.4 | 2.53.0 | 375 passed, 2 skipped as expected |
 | 2026-12-03 | Windows 10 22H2 (10.0.19045), x86-64, NTFS | CPython 3.11.9 | 2.56.1.windows.1 | 210 passed, 5 skipped as expected |
 | 2026-12-03 | Windows 10 22H2 (10.0.19045), x86-64, NTFS | CPython 3.14.10 | 2.56.1.windows.1 | 210 passed, 5 skipped as expected |
 | 2026-12-03 | Windows 10 22H2 (10.0.19045), x86-64, NTFS | CPython 3.15.2 | 2.56.1.windows.1 | 210 passed, 5 skipped as expected |
@@ -291,7 +314,9 @@ from a checkout that contains this document. The suite has 215 tests.
 
 The Windows runs had no symbolic link privilege, so the symbolic link
 tests ran only on Linux. On Linux the checkout was on the Windows drive and
-the test fixtures in the Linux temporary directory `/tmp`, a tmpfs.
+the test fixtures in the Linux temporary directory `/tmp`, a tmpfs. The
+rows of 2026-12-03 record the earlier suite of 215 tests; CPython 3.11 was
+no longer installed on the Linux system on 2026-12-04.
 
 ### Hosted matrix
 
@@ -301,25 +326,38 @@ operating system and CPython release on each pull request and each push to
 and every skip. Record here the first run after the matrix changes, and any
 combination that cannot run, with its follow-up issue.
 
-No hosted run has been recorded yet.
+| Date | Run | Commit | Tests | Result |
+| --- | --- | --- | --- | --- |
+| 2026-12-04 | [Tests #47322357276] | `d13588d`, push to `main` | 362 | All 15 combinations and the aggregate `tests` check passed on the first attempt |
+
+The run covers `windows-2025`, `ubuntu-24.04`, and `macos-15` with CPython
+3.11, 3.12, 3.13, 3.14, and 3.15. `scripts/run_tests.py` fails on an
+unexpected skip, so every combination skipped only tests listed in
+[expected skips](#expected-skips).
+
+On 2026-12-03, several runs failed the aggregate `tests` check although no
+test failed: some `macos-15` jobs were cancelled after the 15-minute job
+time limit because no hosted runner acquired them. GitHub annotated them
+with *The job was not acquired by Runner of type hosted even after multiple
+attempts* and a notice about limited capacity for macOS arm64 runners.
+Such a job has no steps and no log. Re-run the failed jobs; see
+[runner capacity](ci.md#runner-capacity).
 
 ### Not yet verified
 
-These combinations have not been run. They are expected to work, because
-the code uses only the standard library and handles the differences above,
-but they are not validated:
+These combinations have not been confirmed. They are expected to work,
+because the code uses only the standard library and handles the differences
+above, but they are not validated:
 
 | Combination | Gap | Follow-up |
 | --- | --- | --- |
-| macOS, any supported Python | No macOS system was available locally. The case-insensitive file system and the `/private/var` temporary directory are handled but untested | Hosted matrix, `macos-15` |
-| CPython 3.12 and 3.13, any platform | Not installed on the local validation systems | Hosted matrix |
-| Windows with the symbolic link privilege | Symbolic link tests were skipped locally on Windows; junctions were tested | Hosted matrix, `windows-2025`, if its account may create symbolic links |
-| Linux natively, outside WSL | WSL 2 runs a real Linux kernel, but a native installation was not used locally | Hosted matrix, `ubuntu-24.04` |
+| Windows with the symbolic link privilege | Symbolic link tests were skipped locally on Windows; junctions were tested. The `windows-2025` jobs passed, but whether they could create symbolic links is printed only in their logs, as `Symbolic links: allowed` or `not allowed`, which have not been reviewed | Review the log of a `windows-2025` job of the [hosted matrix](#hosted-matrix) |
 
 Remove a gap once the [hosted matrix](#hosted-matrix) records a passing
 run for it. Record a new local row when the suite is run on a platform or
 Python version that the matrix does not cover.
 
 [Developer Mode]: https://learn.microsoft.com/windows/apps/get-started/enable-your-device-for-development
+[Tests #47322357276]: https://github.com/OpenTLV/opentlv-workspace/actions/runs/47322357276
 [#9]: https://github.com/OpenTLV/opentlv-workspace/issues/9
 [#10]: https://github.com/OpenTLV/opentlv-workspace/issues/10
