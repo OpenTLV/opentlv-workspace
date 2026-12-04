@@ -22,6 +22,7 @@ from opentlv_workspace.full_integration import (
     ScenarioResult,
     check_command,
     compare_scenarios,
+    read_pins,
     read_report,
     report_problems,
     run_full_integration,
@@ -29,7 +30,13 @@ from opentlv_workspace.full_integration import (
 )
 from opentlv_workspace.remotes import Transport
 from opentlv_workspace.selection import Scenario
-from tests.support import report_violations, write_text
+from tests.support import (
+    VALID_PINS,
+    make_host,
+    manifest_text,
+    report_violations,
+    write_text,
+)
 
 WORKSPACE_REVISION = "a" * 40
 OTHER_REVISION = "b" * 40
@@ -145,8 +152,8 @@ class FakeCheckTest(unittest.TestCase):
         self.script = self.base / "check" / "check_integration.py"
         self.script.parent.mkdir()
         write_text(self.script, FAKE_CHECK)
-        self.root = self.base / "host"
-        self.root.mkdir()
+        # The inventory and manifest of make_host() pin PINS.
+        self.root = make_host(self.base)
         self.output = self.base / "output"
         self.behave(sibling=passed(Scenario.SIBLING), remote=passed(Scenario.REMOTE))
 
@@ -174,7 +181,7 @@ class FakeCheckTest(unittest.TestCase):
 
     def run_one(self, scenario: Scenario) -> ScenarioResult:
         return run_scenario(
-            scenario, self.root, self.output, Transport.SSH, script=self.script
+            scenario, self.root, self.output, PINS, Transport.SSH, script=self.script
         )
 
     def assert_rejected(self, result: ScenarioResult, *fragments: str) -> None:
@@ -267,33 +274,83 @@ class RunFullIntegrationTest(FakeCheckTest):
             [ScenarioOutcome.PASSED, ScenarioOutcome.REJECTED],
         )
 
-    def test_reports_that_disagree_fail_the_run(self) -> None:
-        other_pins = (PINS[0], (PINS[1][0], PINS[1][1], "3" * 40))
-        for name, remote, expected in (
+    def test_reports_with_different_workspace_revisions_fail_the_run(self) -> None:
+        remote = make_report("remote", workspace_revision=OTHER_REVISION)
+        self.behave(sibling=passed(Scenario.SIBLING), remote=(0, remote))
+        result = self.run_all()
+        self.assertFalse(result.passed)
+        self.assertEqual(
+            result.problems,
             (
-                "workspace revision",
-                make_report("remote", workspace_revision=OTHER_REVISION),
-                f"different workspace revisions (sibling {WORKSPACE_REVISION}, "
-                f"remote {OTHER_REVISION})",
+                f"the scenarios record different workspace revisions (sibling "
+                f"{WORKSPACE_REVISION}, remote {OTHER_REVISION})",
             ),
-            (
-                "pinned revision",
-                make_report("remote", pins=other_pins),
-                "different pinned repositories or revisions",
-            ),
-            (
-                "pinned repositories",
-                make_report("remote", status="failed", pins=PINS[:1]),
-                "different pinned repositories or revisions",
-            ),
-        ):
-            with self.subTest(name):
-                status = 0 if remote["status"] == "passed" else 1
-                self.behave(sibling=passed(Scenario.SIBLING), remote=(status, remote))
+        )
+
+    def test_matching_reports_that_miss_a_pinned_repository_fail(self) -> None:
+        # Both reports agree with each other, but not with the manifest.
+        for status in ("passed", "failed"):
+            with self.subTest(status=status):
+                code = 0 if status == "passed" else 1
+                self.behave(
+                    **{
+                        scenario.value: (
+                            code,
+                            make_report(scenario.value, status=status, pins=PINS[:1]),
+                        )
+                        for scenario in SCENARIOS
+                    }
+                )
                 result = self.run_all()
                 self.assertFalse(result.passed)
-                self.assertEqual(len(result.problems), 1)
-                self.assertIn(expected, result.problems[0])
+                self.assertEqual(result.problems, ())
+                for item in result.scenarios:
+                    self.assert_rejected(
+                        item, "does not list opentlv, which integration.toml pins"
+                    )
+
+    def test_matching_reports_with_another_revision_fail(self) -> None:
+        other = (PINS[0], (PINS[1][0], PINS[1][1], "3" * 40))
+        self.behave(
+            **{
+                scenario.value: (0, make_report(scenario.value, pins=other))
+                for scenario in SCENARIOS
+            }
+        )
+        result = self.run_all()
+        self.assertFalse(result.passed)
+        for item in result.scenarios:
+            self.assert_rejected(
+                item,
+                "expects another repository or revision than integration.toml "
+                "for opentlv",
+            )
+
+    def test_pins_that_cannot_be_resolved_fail_the_run(self) -> None:
+        pins = [dict(item) for item in VALID_PINS]
+        pins[1]["revision"] = "main"
+        write_text(self.root / "integration.toml", manifest_text(pins))
+        result = self.run_all()
+        self.assertFalse(result.passed)
+        self.assertTrue(result.problems)
+        self.assertTrue(
+            all(
+                problem.startswith(
+                    "the pinned repositories cannot be resolved, so no report can "
+                    "pass: integration.toml: "
+                )
+                for problem in result.problems
+            ),
+            result.problems,
+        )
+        # The checks still ran and left their reports, which cannot pass.
+        self.assertEqual(len(self.calls()), 2)
+        for item in result.scenarios:
+            self.assert_rejected(
+                item,
+                "says passed, but the pinned repositories of the host checkout "
+                "cannot be resolved",
+            )
 
     def test_a_result_without_every_scenario_does_not_pass(self) -> None:
         result = self.run_all()
@@ -388,7 +445,7 @@ class RunScenarioTest(FakeCheckTest):
                     self.output / "sibling.json",
                     status,
                     report,
-                    tuple(report_problems(report, Scenario.SIBLING, status)),
+                    tuple(report_problems(report, Scenario.SIBLING, status, PINS)),
                 )
                 self.assert_rejected(result, expected)
 
@@ -405,7 +462,7 @@ class ReportProblemsTest(unittest.TestCase):
     ) -> list[str]:
         if status is None:
             status = 0 if report.get("status") == "passed" else 1
-        return report_problems(report, Scenario.SIBLING, status)
+        return report_problems(report, Scenario.SIBLING, status, PINS)
 
     def test_documented_reports_are_accepted(self) -> None:
         self.assertEqual(self.problems(make_report("sibling")), [])
@@ -451,6 +508,26 @@ class ReportProblemsTest(unittest.TestCase):
             (("repositories",), {}, "repositories is not a list"),
             (("repositories", 0), "x", "repositories[0] is not an object"),
             (("repositories", 0, "directory"), None, "repositories[0].directory"),
+            (
+                ("workspace", "checks"),
+                {"checkout": "passed"},
+                "workspace.checks does not list the checks checkout, revision",
+            ),
+            (
+                ("repositories", 1, "checks"),
+                None,
+                "repositories[1].checks does not list the checks checkout, origin",
+            ),
+            (
+                ("repositories", 0, "checks", "origin"),
+                "skipped",
+                "repositories[0].checks has an outcome that is not passed",
+            ),
+            (
+                ("repositories", 0, "checks", "origin"),
+                ["passed"],
+                "repositories[0].checks has an outcome that is not passed",
+            ),
             (("repositories", 1, "status"), 1, "repositories[1].status"),
             (("repositories", 0, "expected"), None, "repositories[0].expected is not"),
             (
@@ -518,8 +595,101 @@ class ReportProblemsTest(unittest.TestCase):
 
         report = make_report("sibling", pins=())
         self.assertEqual(
-            self.problems(report), ["says passed, but lists no pinned repository"]
+            self.problems(report),
+            [
+                "says passed, but lists no pinned repository",
+                "does not list .github, opentlv, which integration.toml pins",
+            ],
         )
+
+    def test_passed_report_with_a_failed_check_is_rejected(self) -> None:
+        # The status of each entry says verified, but a check failed.
+        report = make_report("sibling")
+        report["repositories"][1]["checks"]["origin"] = "failed"
+        self.assertEqual(
+            self.problems(report),
+            ["says passed, but the origin check of opentlv is failed"],
+        )
+        report = make_report("sibling")
+        report["workspace"]["checks"]["clean-work-tree"] = "not-run"
+        self.assertEqual(
+            self.problems(report),
+            ["says passed, but the clean-work-tree check of the workspace is not-run"],
+        )
+
+    def test_reports_must_list_exactly_the_pins(self) -> None:
+        extra = (*PINS, ("other", "github.com/OpenTLV/other", "4" * 40))
+        for name, pins, status, expected in (
+            (
+                "missing",
+                PINS[1:],
+                "passed",
+                ["does not list .github, which integration.toml pins"],
+            ),
+            (
+                "extra",
+                extra,
+                "passed",
+                ["lists other, which integration.toml does not pin"],
+            ),
+            (
+                "other repository",
+                (PINS[0], (PINS[1][0], "github.com/Fork/opentlv", PINS[1][2])),
+                "passed",
+                [
+                    "expects another repository or revision than integration.toml "
+                    "for opentlv"
+                ],
+            ),
+            (
+                "order",
+                (PINS[1], PINS[0]),
+                "passed",
+                [
+                    "does not list the repositories of integration.toml once "
+                    "each, in inventory order"
+                ],
+            ),
+            (
+                "twice",
+                (*PINS, PINS[1]),
+                "failed",
+                [
+                    "does not list the repositories of integration.toml once "
+                    "each, in inventory order"
+                ],
+            ),
+            (
+                "failed, missing",
+                PINS[:1],
+                "failed",
+                ["does not list opentlv, which integration.toml pins"],
+            ),
+        ):
+            with self.subTest(name):
+                report = make_report("sibling", status=status, pins=pins)
+                self.assertEqual(self.problems(report), expected)
+
+    def test_failed_report_without_repositories_is_accepted(self) -> None:
+        # The check lists no repository when it cannot resolve its plan.
+        report = make_report("sibling", status="failed")
+        report["repositories"] = []
+        report["problems"] = [
+            {"source": "git", "location": None, "message": "Git is not installed"}
+        ]
+        self.assertEqual(self.problems(report), [])
+
+    def test_unknown_pins_reject_passed_reports_only(self) -> None:
+        passed_report = make_report("sibling")
+        self.assertEqual(
+            report_problems(passed_report, Scenario.SIBLING, 0, None),
+            [
+                "says passed, but the pinned repositories of the host checkout "
+                "cannot be resolved"
+            ],
+        )
+        failed_report = make_report("sibling", status="failed")
+        self.assertEqual(report_problems(failed_report, Scenario.SIBLING, 1, None), [])
 
     def test_failed_report_must_list_a_problem(self) -> None:
         report = make_report("sibling", status="failed")
@@ -538,6 +708,27 @@ class ReportProblemsTest(unittest.TestCase):
             ScenarioResult(Scenario.REMOTE, Path("r.json"), 0, None).outcome,
             ScenarioOutcome.REJECTED,
         )
+
+
+class ReadPinsTest(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = make_host(Path(tmp.name))
+
+    def test_returns_the_pins_in_inventory_order(self) -> None:
+        self.assertEqual(read_pins(self.root), (PINS, []))
+
+    def test_invalid_inventory_or_manifest_gives_no_pins(self) -> None:
+        for name in ("repositories.toml", "integration.toml"):
+            with self.subTest(name=name):
+                original = (self.root / name).read_bytes()
+                write_text(self.root / name, "version = 1\n")
+                pins, problems = read_pins(self.root)
+                self.assertIsNone(pins)
+                self.assertTrue(problems)
+                self.assertTrue(all(name in problem for problem in problems))
+                (self.root / name).write_bytes(original)
 
 
 class CompareScenariosTest(unittest.TestCase):

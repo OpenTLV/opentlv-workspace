@@ -215,8 +215,8 @@ so the suite stays offline.
 
 | Area | Required coverage | Tests |
 | --- | --- | --- |
-| Scenario orchestration | Both scenarios run in order, each with its own report, and a failed scenario neither stops nor changes the other. Each rule that rejects evidence, and each difference between the reports, fails the run. | `test_full_integration.py` runs the orchestration against a fake check that writes chosen reports and exit statuses. |
-| End to end | Passing scenarios, a failed sibling or remote scenario, missing siblings, a dirty workspace, and reports that cannot be written give the documented exit status and outcomes. Repeated runs write the same reports, and no checkout or remote changes. | `test_run_full_integration.py` runs `scripts/run_full_integration.py` against the pinned fixtures and checks every report with `report_violations()`. |
+| Scenario orchestration | Both scenarios run in order, each with its own report, and a failed scenario neither stops nor changes the other. Each rule that rejects evidence, including a passed report with a failed check and matching reports that miss a pinned repository, each difference between the reports, and pins that cannot be resolved fail the run. | `test_full_integration.py` runs the orchestration against a fake check that writes chosen reports and exit statuses. |
+| End to end | Passing scenarios, a failed sibling or remote scenario, missing siblings, a dirty workspace, a manifest that pins a branch, and reports that cannot be written give the documented exit status and outcomes. Repeated runs write the same reports, and no checkout or remote changes. | `test_run_full_integration.py` runs `scripts/run_full_integration.py` against the pinned fixtures and checks every report with `report_violations()`. |
 
 ### Limits of the offline tests
 

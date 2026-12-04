@@ -471,6 +471,12 @@ Full integration gives each scenario one outcome:
 | `failed` | The check exited with status `1`, and its report says `failed` and records why. |
 | `rejected` | The evidence of the scenario is missing or cannot be trusted. |
 
+Before the first scenario runs, full integration reads the
+[inventory](inventory.md) and the manifest of the host checkout, with the
+same validation as the check, to learn which repositories and revisions a
+complete report must list. If they are invalid, the scenarios still run
+and leave their reports, but no report can pass, and the run fails.
+
 Before a scenario runs, its report from an earlier run is removed, so a
 check that writes no report is never credited with an old one. If the old
 report cannot be removed, the scenario is rejected and not run.
@@ -485,25 +491,38 @@ The evidence of a scenario is rejected if:
   the wrong type.
 - The report names another scenario, or its `status` is neither
   `"passed"` nor `"failed"`.
+- The `checks` of the workspace or of a repository do not list the
+  documented checks in their order, or an outcome is not `"passed"`,
+  `"failed"`, or `"not-run"`.
 - The `status` does not match the exit status.
 - The report says `"passed"`, but the workspace or a repository is not
-  `"verified"`, the actual repository or revision of a repository differs
-  from the expected one, no workspace revision or no repository is
-  recorded, or a problem is listed.
+  `"verified"`, one of their checks is not `"passed"`, the actual
+  repository or revision of a repository differs from the expected one, no
+  workspace revision or no repository is recorded, or a problem is listed.
+- The report says `"passed"`, but the pins of the host checkout could not
+  be read.
+- The report lists repositories, or says `"passed"`, but its repositories
+  and their expected revisions are not exactly the pins of the manifest,
+  once each and in inventory order. A report that says `"failed"` may list
+  no repository, because the check lists none when it cannot resolve its
+  plan.
 - The report says `"failed"` but lists no problem.
 
-The reports that are not rejected must also record the same workspace
-revision and the same pinned repositories and revisions, in the same
-order. A difference fails the run as a problem across the scenarios.
+Because each report is compared with the manifest, two reports that miss
+the same repository cannot pass by agreeing with each other. The reports
+that are not rejected must also record the same workspace revision and the
+same pinned repositories and revisions. A difference fails the run as a
+problem across the scenarios.
 
 The script prints the outcome of each scenario with the exit status of its
 check and the path of its report, and one `error:` line on standard error
-for each rejected piece of evidence and each difference.
+for each rejected piece of evidence, each difference, and each problem
+with the pins.
 
 | Exit status | Meaning |
 | --- | --- |
 | `0` | Both scenarios passed, their evidence was accepted, and their reports agree. |
-| `1` | A scenario failed, its evidence was rejected, or the reports disagree. |
+| `1` | A scenario failed, its evidence was rejected, the reports disagree, or the pins cannot be resolved. |
 | `2` | Usage error. No scenario runs, and no report is written or removed. |
 
 ### What full integration changes

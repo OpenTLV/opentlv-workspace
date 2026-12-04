@@ -17,9 +17,11 @@ from typing import Any
 from tests.support import (
     REPOSITORY_ROOT,
     SYSTEM_GIT,
+    VALID_ENTRIES,
     commit_all,
     isolate_git,
     make_pinned_workspace,
+    manifest_text,
     report_violations,
     run_git,
     snapshot,
@@ -237,6 +239,33 @@ class RunFullIntegrationScriptTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
             {item["workspace"]["revision"] for item in reports.values()}, {revision}
+        )
+
+    def test_unresolvable_pins_fail_with_both_reports(self) -> None:
+        self.workspace.make_siblings()
+        pins = [
+            {
+                **{key: item[key] for key in ("host", "owner", "name")},
+                "revision": (
+                    "main"
+                    if item["directory"] == "opentlv"
+                    else self.workspace.revisions[item["name"]]
+                ),
+            }
+            for item in VALID_ENTRIES
+        ]
+        write_text(self.host / "integration.toml", manifest_text(pins))
+        commit_all(self.host, "Pin opentlv to a branch")
+        result, reports = self.full()
+        self.assertEqual(result.returncode, 1)
+        for item in reports.values():
+            self.assertEqual(item["status"], "failed")
+            self.assertEqual(item["repositories"], [])
+        self.assertIn("  sibling: failed (exit status 1), report ", result.stdout)
+        self.assertIn(
+            "error: the pinned repositories cannot be resolved, so no report can "
+            "pass: integration.toml: ",
+            result.stderr,
         )
 
     def test_report_that_cannot_be_written_rejects_the_scenario(self) -> None:
