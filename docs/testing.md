@@ -218,6 +218,22 @@ so the suite stays offline.
 | Scenario orchestration | Both scenarios run in order, each with its own report, and a failed scenario neither stops nor changes the other. Each rule that rejects evidence, including a passed report with a failed check and matching reports that miss a pinned repository, each difference between the reports, and pins that cannot be resolved fail the run. | `test_full_integration.py` runs the orchestration against a fake check that writes chosen reports and exit statuses. |
 | End to end | Passing scenarios, a failed sibling or remote scenario, missing siblings, a dirty workspace, a manifest that pins a branch, and reports that cannot be written give the documented exit status and outcomes. Repeated runs write the same reports, and no checkout or remote changes. | `test_run_full_integration.py` runs `scripts/run_full_integration.py` against the pinned fixtures and checks every report with `report_violations()`. |
 
+The [Core smoke](integration.md#core-smoke) has two test modules. They run
+the smoke against a fake CMake and CTest from `make_fake_cmake()` and
+`fake_toolchain_commands()` in `tests/support.py`, which act on the paths
+that the smoke passes and can be told to fail, hang, change the source,
+list other tests, print other output, or report another package. Every
+report that they produce is checked with `smoke_report_violations()`,
+which encodes the documented [smoke report](integration.md#smoke-report)
+format independently of `scripts/opentlv_workspace/core_smoke.py`.
+
+| Area | Required coverage | Tests |
+| --- | --- | --- |
+| Commands and toolchain | The steps run the documented Core README commands in order, in the documented directories, without variables that select another package or installation. CMake is found on `PATH` or with `--cmake`, CTest must be next to it, and a CMake older than 3.15 or without a version is rejected. | `test_core_smoke.py` |
+| Fail-closed steps | A failed, hung, or unstartable command, a package found outside the installation prefix, a missing or extra example test, a failing example, and wrong example output each fail their step, and the steps after it do not run. | `test_core_smoke.py` |
+| Evidence | Both scenarios pass with a verified Core checkout and leave it unchanged. A missing or moved sibling is never built, a step that changes the source fails the smoke, a dirty workspace fails it while the steps still run, a manifest without a Core pin fails, and missing CMake gives `unavailable` only when every check passed. Repeated runs write the same report, every temporary directory is removed, and no report or log contains an absolute path of the test. | `test_core_smoke.py` |
+| End to end | A passing smoke exits with `0`, a failed step or a missing sibling with `1` and the end of the step's log, a usage error with `2`, and missing CMake with `3`. A report that cannot be written exits with `1`, and the default output is under the ignored `build/` directory. | `test_run_core_smoke.py` runs `scripts/run_core_smoke.py` against the pinned fixtures and the fake CMake. |
+
 ### Limits of the offline tests
 
 The fixtures stand in for GitHub and the managed repositories, so the
@@ -233,6 +249,11 @@ suite does not exercise:
   content, and line-ending conversion of the managed repositories are not
   exercised. Time limits are tested with a mocked command, not with a slow
   server.
+- **CMake, compilers, and Core.** The smoke tests use a fake CMake and
+  CTest that build nothing, so they show how the smoke runs and judges
+  the steps, not that Core builds. Real builds of the pinned Core revision
+  are recorded in the
+  [Core smoke validation](integration.md#platforms-and-validation).
 - **Other Git versions and object formats.** The suite runs with the Git
   of each platform, recorded in the [validation record](#validation-record).
   SHA-256 repositories are rejected by manifest validation and never
@@ -306,10 +327,13 @@ run reports two.
 ### Local runs
 
 Each run used `python scripts/run_tests.py --python <version>`, offline,
-from a checkout that contains this document. The suite has 377 tests.
+from a checkout that contains this document. The suite has 479 tests.
 
 | Date | Platform | Python | Git | Result |
 | --- | --- | --- | --- | --- |
+| 2026-12-07 | Windows 10 22H2 (10.0.19045), x86-64, NTFS | CPython 3.15.2 | 2.56.1.windows.1 | 474 passed, 5 skipped as expected |
+| 2026-12-07 | Windows 10 22H2 (10.0.19045), x86-64, NTFS | CPython 3.11.9 | 2.56.1.windows.1 | 474 passed, 5 skipped as expected |
+| 2026-12-07 | Ubuntu 26.04.1 LTS on WSL 2, x86-64, tmpfs temporary directory | CPython 3.14.4 | 2.53.0 | 477 passed, 2 skipped as expected |
 | 2026-12-04 | Windows 10 22H2 (10.0.19045), x86-64, NTFS | CPython 3.11.9 | 2.56.1.windows.1 | 372 passed, 5 skipped as expected |
 | 2026-12-04 | Windows 10 22H2 (10.0.19045), x86-64, NTFS | CPython 3.14.10 | 2.56.1.windows.1 | 372 passed, 5 skipped as expected |
 | 2026-12-04 | Windows 10 22H2 (10.0.19045), x86-64, NTFS | CPython 3.15.2 | 2.56.1.windows.1 | 372 passed, 5 skipped as expected |
@@ -323,7 +347,8 @@ from a checkout that contains this document. The suite has 377 tests.
 The Windows runs had no symbolic link privilege, so the symbolic link
 tests ran only on Linux. On Linux the checkout was on the Windows drive and
 the test fixtures in the Linux temporary directory `/tmp`, a tmpfs. The
-rows of 2026-12-03 record the earlier suite of 215 tests; CPython 3.11 was
+rows of 2026-12-04 record the earlier suite of 377 tests and the rows of
+2026-12-03 the suite of 215 tests; CPython 3.11 was
 no longer installed on the Linux system on 2026-12-04.
 
 ### Hosted matrix

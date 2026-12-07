@@ -85,9 +85,24 @@ def find_git(explicit: Path | None = None, *, search_path: str | None = None) ->
     """Return the absolute path of the Git executable; see :func:`discover_git`."""
     if explicit is not None:
         return _check_explicit(Path(os.path.abspath(explicit)))
+    name = executable_name()
+    found = search_executable(name, search_path)
+    if found is None:
+        raise GitError(
+            f"{name} not found in the absolute PATH directories; {INSTALL_HINT}"
+        )
+    return found
+
+
+def search_executable(name: str, search_path: str | None = None) -> Path | None:
+    """Return the first executable file ``name`` in ``search_path``, or ``None``.
+
+    ``search_path`` defaults to the ``PATH`` environment variable. Relative
+    entries, including empty ones, are skipped, and on Windows surrounding
+    double quotes are removed from an entry, as Windows does.
+    """
     if search_path is None:
         search_path = os.environ.get("PATH", os.defpath)
-    name = executable_name()
     for entry in search_path.split(os.pathsep):
         directory = entry.strip('"') if sys.platform == "win32" else entry
         if not directory or not os.path.isabs(directory):
@@ -95,7 +110,7 @@ def find_git(explicit: Path | None = None, *, search_path: str | None = None) ->
         candidate = Path(directory, name)
         if candidate.is_file() and os.access(candidate, os.X_OK):
             return candidate
-    raise GitError(f"{name} not found in the absolute PATH directories; {INSTALL_HINT}")
+    return None
 
 
 def git_version(executable: Path) -> str:

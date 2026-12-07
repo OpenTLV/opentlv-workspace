@@ -11,8 +11,8 @@ tests exactly these commits, so two runs from the same workspace revision
 use the same component sources. This document defines the file format, the
 rules that validation enforces, how the workspace revision is recorded,
 which checkouts integration uses, the provenance report that records them,
-how full integration checks both scenarios, and how pins are reviewed and
-changed.
+how full integration checks both scenarios, the Core smoke that builds and
+runs the pinned Core revision, and how pins are reviewed and changed.
 
 The manifest is separate from developer bootstrap. Bootstrap prepares
 checkouts on whatever branch a contributor works on and never reads the
@@ -126,9 +126,9 @@ implemented in `scripts/opentlv_workspace/selection.py`.
 `scripts/check_integration.py` runs either of them and writes a
 [provenance report](#provenance-reports), and
 `scripts/run_full_integration.py` runs both in
-[full integration](#full-integration). Building and testing the
-components at the pinned revisions is not part of either; that belongs to
-[#10].
+[full integration](#full-integration). Neither builds a component;
+`scripts/run_core_smoke.py` builds and runs the pinned Core revision in
+either scenario, as the [Core smoke](#core-smoke) describes.
 
 ### Sibling scenario
 
@@ -422,9 +422,10 @@ rejects a version that it does not support.
 `scripts/run_full_integration.py` runs the [check](#running-a-check) of
 both checkout scenarios, sibling first and remote second, and accepts the
 result only if the evidence of both is complete and consistent. It runs
-the existing check and repeats none of its checkout logic. Runtime smoke
-tests of the components, an aggregated report, and a hosted workflow are
-not part of it; they belong to [#10].
+the existing check and repeats none of its checkout logic. The
+[Core smoke](#core-smoke) runs separately. Combining its report with the
+provenance reports, an aggregated report, and a hosted workflow are not
+part of full integration yet; they belong to [#10].
 
 ### Running full integration
 
@@ -536,13 +537,223 @@ after a failure, and the [sensitive data](#sensitive-data) rules of the
 check apply to them unchanged. As with the check, the console output keeps
 absolute paths and is meant for the person who runs the script.
 
+## Core smoke
+
+`scripts/run_core_smoke.py` is one small runtime check of the Core
+repository, `github.com/OpenTLV/opentlv`, at its pinned commit. It builds
+and installs the Core libraries from the verified checkout, builds the
+Core examples against the installed package, and runs them. Checkout
+verification shows that integration has the reviewed source; the smoke
+shows that this source builds, installs, and works for a consumer.
+
+The smoke is not a test suite. It never runs the unit, integration, ABI,
+fuzz, or benchmark targets of Core, which Core runs in its own CI, and it
+adds no test of its own beyond comparing the documented example output.
+The community repository, `github.com/OpenTLV/.github`, has no runtime
+contract, so the smoke never runs anything from it.
+
+### Supported commands
+
+The smoke runs only the commands that the Core README documents at the
+pinned commit, in its *Build and install* and *Run the examples* sections.
+The build directories and the installation prefix are in a new temporary
+directory, `<smoke>`, and `<core>` is the verified Core checkout:
+
+| Step | Command | Runs in | Time limit |
+| --- | --- | --- | --- |
+| `configure` | `cmake -S <core> -B <smoke>/build -DCMAKE_BUILD_TYPE=Release` | `<smoke>` | 600 seconds |
+| `build` | `cmake --build <smoke>/build --config Release` | `<smoke>` | 1800 seconds |
+| `install` | `cmake --install <smoke>/build --config Release --prefix <smoke>/install` | `<smoke>` | 300 seconds |
+| `examples-configure` | `cmake -S <core>/examples -B <smoke>/build-examples -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=<smoke>/install` | `<smoke>` | 600 seconds |
+| `examples-build` | `cmake --build <smoke>/build-examples --config Release` | `<smoke>` | 1800 seconds |
+| `examples-test` | `ctest -C Release -V` | `<smoke>/build-examples` | 300 seconds |
+| `examples-output` | `ctest -C Release --show-only=json-v1`, then each listed test command | `<smoke>/build-examples` | 60 seconds for the listing and for each test |
+
+The steps run in order and stop at the first failure; the steps after it
+are not run. A step fails if its command cannot be started, exits with a
+status other than `0`, or exceeds its time limit, and also if:
+
+- `examples-configure` found the OpenTLV package anywhere but under
+  `<smoke>/install`, as `OpenTLV_DIR` in its CMake cache records it. An
+  OpenTLV package installed elsewhere on the system can therefore never
+  satisfy the smoke.
+- `examples-output` lists other tests than `opentlv-write`,
+  `opentlv-read`, and `opentlv-write-cpp`, or one of them exits with a
+  non-zero status or prints anything but its documented output:
+  `12 34 00 03 AA BB CC` for both writers and `tag 12 34, value AA BB CC`
+  for the reader. CTest checks only the exit status of the examples, so
+  this step checks that they write and read the documented bytes.
+
+Every step runs without `DESTDIR`, `OpenTLV_DIR`, and `OpenTLV_ROOT` in its
+environment, in any letter case, and with MSBuild node reuse turned off, so
+that no build process outlives its step. Other variables are passed on, so
+`CMAKE_GENERATOR` chooses the generator and `CMAKE_BUILD_PARALLEL_LEVEL`
+the parallelism, as for CMake itself. The libraries are static, the
+default of the Core build.
+
+The commands belong to the pinned Core commit. The
+[pin review](#reviewing-and-changing-pins) checks that the Core README of a
+new pin still documents them and the example output. If it does not, the
+same pull request changes the smoke and this section, so the smoke never
+runs a command that the pinned Core README does not document.
+
+### Prerequisites
+
+| Requirement | Documented by |
+| --- | --- |
+| CMake 3.15 or newer, with CTest from the same installation | Core README, *Build and install* |
+| A C99 and a C++17 compiler that CMake finds | Core README, *Build and install* and *Run the examples* |
+| Git, and for the remote scenario network access to the Core repository | [Checkout scenarios](#checkout-scenarios) |
+
+The smoke uses the CMake given with `--cmake`, or else the first `cmake`
+in the absolute `PATH` directories, and the `ctest` in the same directory.
+If CMake is missing, does not run, or is older than 3.15, or CTest is not
+next to it, the smoke is unavailable. A missing compiler makes the
+`configure` or `examples-configure` step fail instead, because CMake
+reports it with the same exit status as any other configuration error.
+
+### Running the smoke
+
+Run it from any directory with the scenario as its argument:
+
+```sh
+python scripts/run_core_smoke.py sibling
+python scripts/run_core_smoke.py remote
+python scripts/run_core_smoke.py remote --cmake "C:\Program Files\CMake\bin\cmake.exe"
+```
+
+| Option | Meaning |
+| --- | --- |
+| `sibling` or `remote` | The [checkout scenario](#checkout-scenarios) of the Core checkout. The remote scenario fetches only the pinned Core commit. |
+| `--transport https` or `--transport ssh` | The transport of the remote URL in the remote scenario. The default is HTTPS. |
+| `--cmake PATH` | The CMake executable. CTest must be in the same directory. The default is found on the absolute `PATH` directories. |
+| `--git PATH` | The Git executable. The default is found on the absolute `PATH` directories. |
+| `--root PATH` | The host checkout. The default is the checkout of the script. |
+| `--output DIR` | Where to write `report.json` and the log of each step, `logs/<step>.log`. The default is `build/integration/core-smoke/<scenario>` in the host checkout, which Git ignores. The report and the logs of an earlier run are replaced. |
+
+The smoke checks the [workspace revision](#workspace-revision) and selects
+and [verifies](#checkout-verification) the Core checkout like the
+[check](#running-a-check) does. A Core checkout that fails verification is
+never built. After the steps, the checkout is verified again, and the
+smoke fails if a step changed it. As in the check, a problem never stops
+the parts that can still run: a workspace with uncommitted changes fails
+the smoke, but the steps still run and record their evidence.
+
+The script prints the Core checkout, CMake, the compilers that CMake
+identified, the outcome of each step, and one `error:` line on standard
+error for each problem. For a failed step it also prints the last 20 lines
+of its log.
+
+| Exit status | Status | Meaning |
+| --- | --- | --- |
+| `0` | `passed` | The workspace revision and the Core checkout were verified, every step passed, the checkout did not change, and the report was written. |
+| `1` | `failed` | A check or a step failed, the plan could not be resolved, a temporary directory could not be created or removed, or the report could not be written. |
+| `2` | | Usage error. Nothing runs and no report is written. |
+| `3` | `unavailable` | Every check passed, but CMake is missing or cannot be used, so no step ran. |
+
+Unavailable is never success: the run has verified checkouts but no
+runtime coverage, and a consumer must report it as such, never as a
+passed smoke. If a check also failed, the smoke fails instead.
+
+### Smoke report
+
+The report is a JSON object encoded in UTF-8 with LF line endings, written
+also when the smoke fails or is unavailable. Keys appear in this order:
+
+| Key | Value |
+| --- | --- |
+| `schema` | Always `"opentlv-core-smoke"`. |
+| `schema_version` | The report format version. The current version is `1`. |
+| `status` | `"passed"`, `"failed"`, or `"unavailable"`, as in the exit status table. |
+| `scenario` | `"sibling"` or `"remote"`. |
+| `workspace` | The [workspace evidence](#workspace-evidence), as in a provenance report. |
+| `repository` | The [repository entry](#repository-entries) of the Core repository, as in a provenance report, from the verification before the steps. `null` if the inventory or the manifest is invalid, Git is not found, or the manifest pins no Core repository. |
+| `toolchain` | The platform and the tools, described below. |
+| `steps` | One entry per step, in the order of the [supported commands](#supported-commands). |
+| `source_unchanged` | `true` if the Core checkout passed verification again after the steps, `false` if it did not, and `null` if no step ran. |
+| `problems` | Every problem, in the order it was found, as in a provenance report. Besides the sources of a provenance report, `source` is `cmake` for a missing or unusable CMake, which makes the smoke unavailable, and `core smoke` for a failed step, with the step as `location`. |
+
+`toolchain` has the keys `system` and `machine`, the operating system and
+processor architecture as Python reports them, such as `Windows` and
+`AMD64`; `cmake`, the version that `cmake --version` printed, such as
+`3.31.6` or `4.3.1-msvc1`; and `c_compiler` and `cxx_compiler`, the
+compilers that CMake identified when it configured the examples, such as
+`GNU 13.3.0` or `MSVC 19.52.37029.0`. A value that was not observed is
+`null`.
+
+Each step has these keys:
+
+| Key | Value |
+| --- | --- |
+| `name` | The step, such as `configure`. |
+| `outcome` | `"passed"`, `"failed"`, or `"not-run"`. The steps stop at the first failure, so every step after it is `"not-run"`. |
+| `exit_status` | The exit status of the command, or `null` if the step did not run, could not be started, or exceeded its time limit. |
+| `command` | The command as a list of arguments, starting with `cmake` or `ctest`, or `null` if the step did not run. |
+| `log` | `logs/<step>.log`, relative to the output directory, or `null` if the step did not run. |
+| `problem` | Why the step failed, or `null`. Each problem is also listed under `problems`. |
+
+A report records runtime coverage only if its `status` is `"passed"`. It
+says `"passed"` only if the workspace and the Core checkout are verified,
+every step passed, `source_unchanged` is `true`, and no problem is listed.
+It says `"unavailable"` only if the workspace and the Core checkout are
+verified, no step ran, and the only problem is the unusable CMake.
+
+The report follows the [sensitive data](#sensitive-data) rules of a
+provenance report, and the temporary directory of the smoke is replaced
+with `<smoke>`. A run with the same workspace revision, checkouts, and
+toolchain writes the same bytes, but `toolchain` differs between machines
+by design: it records the configuration that the smoke ran on.
+
+The logs follow the same replacement rules, also for paths written with
+`/` on Windows, as CMake writes them. They repeat the output of CMake, the
+compiler, and the examples, which can contain other absolute paths, such
+as the location of the compiler. The console output keeps absolute paths.
+
+`schema_version` changes under the same rules as the
+[provenance report version](#report-versioning).
+
+### What the smoke changes
+
+The smoke writes only the report and the logs into its output directory,
+and removes the logs of an earlier run first. Everything that CMake
+writes, including the installation, is in a temporary directory named
+`opentlv-core-smoke-<random suffix>` in the system temporary directory,
+which is removed when the steps are done, also after a failure. The remote
+scenario removes its checkout in the same way. If a temporary directory
+cannot be removed, the smoke fails and names it.
+
+The Core checkout is only read. Every build is out of source, so CMake
+writes nothing into the checkout, and the verification after the steps
+proves it. Nothing is installed outside the temporary directory.
+
+### Platforms and validation
+
+The Core README at the pinned commit requires CMake 3.15 and C99 and C++17
+compilers. The compiler and architecture matrix of Core lists the
+configurations that Core's own CI builds: GCC 13 and Clang 18 on Ubuntu
+24.04 x64, and MSVC v143 on Windows Server 2022 for x86 and x64. Other
+configurations are optional builds of Core. The smoke does not decide
+whether a toolchain is in that matrix. It records the toolchain in its
+report, so a statement about a platform can be limited to the
+configurations that a report shows.
+
+| Date | Platform | Toolchain | Run | Result |
+| --- | --- | --- | --- | --- |
+| 2026-12-07 | Windows 10 22H2 (10.0.19045), x86-64 | CMake 4.3.1-msvc1 of Visual Studio Community 2026 with its default generator, MSVC 19.52.37029.0 for C and C++ | Remote scenario, Core at `e5e559376b1063980c60f03342d9ed1d21a201b9` | All seven steps passed in 18 seconds, and the Core checkout was unchanged. With `CMAKE_GENERATOR` set to a generator that does not exist, `configure` failed with exit status 1 and no later step ran. |
+
+This configuration meets the requirements of the Core README but is not
+in Core's CI matrix. No configuration of that matrix has run the smoke
+yet; the hosted workflow of [#10] is planned to run it there.
+
 ## Platform limitations
 
 Pinned integration uses only Git and the Python standard library and runs
 on Windows, Linux, and macOS. The [test matrix](ci.md#test-matrix) verifies
 it there with fixture repositories, within the
 [limits of the offline tests](testing.md#limits-of-the-offline-tests).
-These limitations apply:
+The [Core smoke](#core-smoke) also needs CMake and compilers, and has been
+run only on the configurations in its
+[validation record](#platforms-and-validation). These limitations apply:
 
 | Area | Limitation |
 | --- | --- |
@@ -553,6 +764,8 @@ These limitations apply:
 | Links | A sibling checkout that is a symbolic link or, on Windows, a directory junction is reported as an alias and never used. |
 | Case-insensitive file systems | On the default file systems of Windows and macOS, a sibling checkout whose name differs from the inventory only in case is reported as a conflict and never used. |
 | Report paths | Locations keep the path separator of the platform, `\` on Windows. Reports of the same run on Windows and on Linux or macOS therefore differ; compare reports from the same platform. |
+| Core smoke toolchain | Without CMake 3.15 or newer and CTest, the smoke is unavailable and gives no runtime coverage. Without a C99 or C++17 compiler, it fails. It builds static Release libraries with the default or `CMAKE_GENERATOR` generator only; shared libraries, other configurations, and cross builds are not covered. |
+| Core smoke on Windows | The Visual Studio generators build under the system temporary directory, which lengthens every path; set `TMPDIR` to a shorter directory if a build fails for this reason. |
 
 ## Ordering
 
@@ -603,6 +816,12 @@ The reviewer confirms that:
 - The changes between the old and new pin are understood, in particular
   changes to build, test, or interface behavior that integration depends
   on.
+- For a new Core pin, the *Build and install* and *Run the examples*
+  sections of the Core README at the new commit still document the
+  [supported commands](#supported-commands) and the example output of the
+  Core smoke. Otherwise the same pull request changes the smoke to the
+  newly documented commands, and the pin is reviewed together with that
+  change.
 
 The pull request review is the pin review. Its approval and the merge
 commit record who reviewed which revisions. A pin is never changed in a

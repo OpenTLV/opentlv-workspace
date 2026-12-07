@@ -34,7 +34,7 @@ import json
 import os
 import re
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -300,7 +300,7 @@ def build_report(evidence: Evidence) -> dict[str, Any]:
             "problem": _optional(redact, workspace.problem),
         },
         "repositories": [
-            _repository_entry(
+            repository_entry(
                 component, checkouts.get(component.repository.directory), redact
             )
             for component in evidence.components
@@ -348,27 +348,55 @@ def path_redactor(evidence: Evidence) -> Callable[[str], str]:
     checkouts ``<checkouts>``, the directory in which the remote scenario
     creates its temporary directory ``<temporary>``, whether the caller chose
     it or it is the system temporary directory, and the home directory
-    ``~``. Each path is replaced as a whole, so no part of a generated or
-    random name remains. Longer paths are replaced first, so a path inside
-    another keeps the more specific placeholder. A file system root is never
-    replaced.
+    ``~``. See :func:`make_redactor`.
     """
-    temporary = tempfile.gettempdir()
+    return make_redactor(evidence.host, evidence.directory, evidence.temporary)
+
+
+def make_redactor(
+    host: Path,
+    directory: Path | None,
+    temporary: Path | None,
+    extra: Sequence[tuple[Path, str]] = (),
+    *,
+    forward_slashes: bool = False,
+) -> Callable[[str], str]:
+    """Return a function that replaces absolute paths in text with placeholders.
+
+    ``host`` becomes ``<workspace>``, ``directory``, the directory of the
+    checkouts, ``<checkouts>``, ``temporary``, a directory that the caller
+    chose instead of the system temporary directory, and the system
+    temporary directory ``<temporary>``, the home directory ``~``, and each
+    path of ``extra`` its placeholder. Each path is replaced as a whole, so
+    no part of a generated or random name remains. Longer paths are replaced
+    first, so a path inside another keeps the more specific placeholder. A
+    file system root is never replaced. With ``forward_slashes``, each path
+    is also replaced where it is written with ``/`` as the separator, as
+    CMake writes Windows paths.
+    """
+    system_temporary = tempfile.gettempdir()
     home = os.path.expanduser("~")
     candidates = [
-        (str(evidence.host), WORKSPACE_PLACEHOLDER),
-        (temporary, TEMPORARY_PLACEHOLDER),
-        (os.path.realpath(temporary), TEMPORARY_PLACEHOLDER),
+        (str(host), WORKSPACE_PLACEHOLDER),
+        (system_temporary, TEMPORARY_PLACEHOLDER),
+        (os.path.realpath(system_temporary), TEMPORARY_PLACEHOLDER),
         (home, HOME_PLACEHOLDER),
         (os.path.realpath(home), HOME_PLACEHOLDER),
     ]
-    if evidence.temporary is not None:
+    if temporary is not None:
         # The temporary directory error names the path as the caller gave it.
-        chosen = str(evidence.temporary)
+        chosen = str(temporary)
         candidates.append((chosen, TEMPORARY_PLACEHOLDER))
         candidates.append((os.path.realpath(chosen), TEMPORARY_PLACEHOLDER))
-    if evidence.directory is not None:
-        candidates.append((str(evidence.directory), CHECKOUTS_PLACEHOLDER))
+    if directory is not None:
+        candidates.append((str(directory), CHECKOUTS_PLACEHOLDER))
+    for path, token in extra:
+        candidates.append((str(path), token))
+        candidates.append((os.path.realpath(path), token))
+    if forward_slashes and os.sep == "\\":
+        candidates.extend(
+            (prefix.replace("\\", "/"), token) for prefix, token in list(candidates)
+        )
     prefixes = sorted(
         (
             (prefix, token)
@@ -407,11 +435,16 @@ def _work_tree_problem(root: Path, git: Path) -> str | None:
     return None
 
 
-def _repository_entry(
+def repository_entry(
     component: Component,
     checkout: SelectedCheckout | None,
     redact: Callable[[str], str],
 ) -> dict[str, Any]:
+    """Return the report entry of ``component`` and its ``checkout``.
+
+    ``checkout`` is ``None`` if the checkout was never selected. Messages
+    are passed through ``redact``.
+    """
     verification = None if checkout is None else checkout.verification
     status = (
         EvidenceStatus.NOT_CHECKED if checkout is None else _checkout_status(checkout)

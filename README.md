@@ -15,6 +15,8 @@ are missing, and `scripts/check_integration.py` verifies the checkouts at
 the pinned revisions and writes a provenance report.
 `scripts/run_full_integration.py` runs that check for both checkout
 scenarios and fails unless both pass with consistent reports.
+`scripts/run_core_smoke.py` builds, installs, and runs the examples of the
+pinned Core revision with the commands that its README documents.
 
 The managed repositories are cloned next to this checkout, and
 `opentlv.code-workspace` opens them together in VS Code. To set up the

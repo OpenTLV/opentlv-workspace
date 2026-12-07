@@ -23,6 +23,7 @@ from tests.support import (
     make_remote,
     report_violations,
     run_git,
+    smoke_report_violations,
     write_text,
 )
 
@@ -341,3 +342,171 @@ class ReportViolationsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+SMOKE_STEP_NAMES = (
+    "configure",
+    "build",
+    "install",
+    "examples-configure",
+    "examples-build",
+    "examples-test",
+    "examples-output",
+)
+
+
+def passed_smoke_report() -> dict[str, Any]:
+    """Return a passing Core smoke report in the documented format."""
+    provenance = passed_report()
+    return {
+        "schema": "opentlv-core-smoke",
+        "schema_version": 1,
+        "status": "passed",
+        "scenario": "remote",
+        "workspace": provenance["workspace"],
+        "repository": provenance["repositories"][0],
+        "toolchain": {
+            "system": "Linux",
+            "machine": "x86_64",
+            "cmake": "3.31.6",
+            "c_compiler": "GNU 13.3.0",
+            "cxx_compiler": "GNU 13.3.0",
+        },
+        "steps": [
+            {
+                "name": name,
+                "outcome": "passed",
+                "exit_status": 0,
+                "command": ["cmake", "--build", "<smoke>/build"],
+                "log": f"logs/{name}.log",
+                "problem": None,
+            }
+            for name in SMOKE_STEP_NAMES
+        ],
+        "source_unchanged": True,
+        "problems": [],
+    }
+
+
+def not_run(name: str) -> dict[str, Any]:
+    return {
+        "name": name,
+        "outcome": "not-run",
+        "exit_status": None,
+        "command": None,
+        "log": None,
+        "problem": None,
+    }
+
+
+def failed_smoke_report() -> dict[str, Any]:
+    """Return the passing smoke report with a failed build step."""
+    report = passed_smoke_report()
+    message = "cmake failed with exit status 2; see logs/build.log"
+    report["steps"][1].update(outcome="failed", exit_status=2, problem=message)
+    report["steps"][2:] = [not_run(name) for name in SMOKE_STEP_NAMES[2:]]
+    report["status"] = "failed"
+    report["problems"] = [
+        {"source": "core smoke", "location": "build", "message": message}
+    ]
+    return report
+
+
+def unavailable_smoke_report() -> dict[str, Any]:
+    """Return a smoke report without CMake."""
+    report = passed_smoke_report()
+    report["status"] = "unavailable"
+    report["toolchain"].update(cmake=None, c_compiler=None, cxx_compiler=None)
+    report["steps"] = [not_run(name) for name in SMOKE_STEP_NAMES]
+    report["source_unchanged"] = None
+    report["problems"] = [
+        {"source": "cmake", "location": None, "message": "cmake not found"}
+    ]
+    return report
+
+
+class SmokeReportViolationsTest(unittest.TestCase):
+    """The smoke report check must reject every report that breaks the format."""
+
+    def assertRejected(self, report: dict[str, Any], expected: str) -> None:
+        violations = smoke_report_violations(report)
+        self.assertTrue(
+            any(expected in item for item in violations),
+            f"{expected!r} not in {violations}",
+        )
+
+    def test_documented_reports_are_accepted(self) -> None:
+        for report in (
+            passed_smoke_report(),
+            failed_smoke_report(),
+            unavailable_smoke_report(),
+        ):
+            with self.subTest(status=report["status"]):
+                self.assertEqual(smoke_report_violations(report), [])
+        report = failed_smoke_report()
+        report["repository"] = None
+        self.assertEqual(smoke_report_violations(report), [])
+
+    def test_keys_and_values(self) -> None:
+        report = passed_smoke_report()
+        del report["toolchain"]
+        self.assertRejected(report, "report: has keys")
+        report = passed_smoke_report()
+        report["schema"] = "opentlv-integration-provenance"
+        self.assertRejected(report, "schema:")
+        report = passed_smoke_report()
+        report["status"] = "skipped"
+        self.assertRejected(report, "status: 'skipped'")
+        report = passed_smoke_report()
+        report["toolchain"]["cmake"] = ""
+        self.assertRejected(report, "toolchain.cmake")
+
+    def test_steps_are_documented_and_stop_at_a_failure(self) -> None:
+        report = passed_smoke_report()
+        report["steps"].reverse()
+        self.assertRejected(report, "steps[0].name")
+        report = passed_smoke_report()
+        del report["steps"][-1]
+        self.assertRejected(report, "steps: is not a list")
+        report = failed_smoke_report()
+        report["steps"][2].update(outcome="passed", exit_status=0, problem=None)
+        report["steps"][2].update(command=["cmake"], log="logs/install.log")
+        self.assertRejected(report, "a step after a failure")
+        report = failed_smoke_report()
+        report["steps"][3]["log"] = "logs/examples-configure.log"
+        self.assertRejected(report, "did not run, but records a run")
+        report = passed_smoke_report()
+        report["steps"][0]["log"] = "configure.log"
+        self.assertRejected(report, "is not the log of the step")
+
+    def test_status_must_agree_with_the_evidence(self) -> None:
+        report = failed_smoke_report()
+        report["status"] = "passed"
+        self.assertRejected(report, "status: passed does not match")
+        report = passed_smoke_report()
+        report["source_unchanged"] = False
+        self.assertRejected(report, "status: passed does not match")
+        report = passed_smoke_report()
+        report["source_unchanged"] = None
+        self.assertRejected(report, "source_unchanged")
+        report = unavailable_smoke_report()
+        report["repository"] = failed_report()["repositories"][0]
+        report["problems"].append(failed_report()["problems"][0])
+        self.assertRejected(report, "status: is unavailable")
+        report = unavailable_smoke_report()
+        report["problems"] = []
+        self.assertRejected(report, "problems: is empty")
+
+    def test_failures_must_be_listed(self) -> None:
+        report = failed_smoke_report()
+        report["problems"][0]["source"] = "cmake"
+        self.assertRejected(report, "steps[1].problem: is not listed")
+        report = failed_smoke_report()
+        report["repository"] = failed_report()["repositories"][0]
+        self.assertRejected(report, "repository.problem: is not listed")
+
+    def test_reports_are_not_changed(self) -> None:
+        report = failed_smoke_report()
+        original = copy.deepcopy(report)
+        smoke_report_violations(report)
+        self.assertEqual(report, original)

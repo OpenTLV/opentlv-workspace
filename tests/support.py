@@ -680,3 +680,329 @@ def _check_listed(
     """Check that the problem of ``name`` is also listed under ``problems``."""
     if problem[1] is not None and problem not in messages:
         found.append(f"{name}.problem: is not listed under problems")
+
+
+# The Core smoke report format of docs/integration.md, written out here
+# instead of imported, like the provenance report format above.
+SMOKE_KEYS = (
+    "schema",
+    "schema_version",
+    "status",
+    "scenario",
+    "workspace",
+    "repository",
+    "toolchain",
+    "steps",
+    "source_unchanged",
+    "problems",
+)
+SMOKE_SCHEMA = "opentlv-core-smoke"
+SMOKE_SCHEMA_VERSION = 1
+SMOKE_TOOLCHAIN_KEYS = ("system", "machine", "cmake", "c_compiler", "cxx_compiler")
+SMOKE_STEPS = (
+    "configure",
+    "build",
+    "install",
+    "examples-configure",
+    "examples-build",
+    "examples-test",
+    "examples-output",
+)
+SMOKE_STEP_KEYS = ("name", "outcome", "exit_status", "command", "log", "problem")
+SMOKE_SOURCE = "core smoke"
+CMAKE_SOURCE = "cmake"
+
+
+def smoke_report_violations(report: object) -> list[str]:
+    """Return how ``report`` breaks the documented Core smoke report format.
+
+    The report is the parsed JSON of ``scripts/run_core_smoke.py``. An empty
+    list means that it follows the "Smoke report" section of
+    docs/integration.md: the keys and their order, the values, the order and
+    outcomes of the steps, and the agreement between the status, the
+    evidence, the steps, and the problems.
+    """
+    found: list[str] = []
+    if not _has_keys(found, "report", report, SMOKE_KEYS):
+        return found
+    assert isinstance(report, dict)
+    if report["schema"] != SMOKE_SCHEMA:
+        found.append(f"schema: {report['schema']!r} is not {SMOKE_SCHEMA!r}")
+    version = report["schema_version"]
+    if type(version) is not int or version != SMOKE_SCHEMA_VERSION:
+        found.append(f"schema_version: {version!r} is not {SMOKE_SCHEMA_VERSION}")
+    status = report["status"]
+    if status not in ("passed", "failed", "unavailable"):
+        found.append(f"status: {status!r} is not a documented status")
+    if report["scenario"] not in ("sibling", "remote"):
+        found.append(f"scenario: {report['scenario']!r} is not sibling or remote")
+
+    problems = report["problems"]
+    messages: list[tuple[object, object]] = []
+    if not isinstance(problems, list):
+        found.append("problems: is not a list")
+        problems = []
+    for index, problem in enumerate(problems):
+        name = f"problems[{index}]"
+        if not _has_keys(found, name, problem, PROBLEM_KEYS):
+            continue
+        if not _is_text(problem["source"]) or not _is_text(problem["message"]):
+            found.append(f"{name}: has no source or no message")
+        if problem["location"] is not None and not _is_text(problem["location"]):
+            found.append(f"{name}.location: is not null or a non-empty string")
+        messages.append((problem["source"], problem["message"]))
+
+    workspace = report["workspace"]
+    workspace_verified = False
+    if _has_keys(found, "workspace", workspace, WORKSPACE_KEYS):
+        workspace_verified = workspace["status"] == "verified"
+        _check_evidence(found, "workspace", workspace, WORKSPACE_CHECKS)
+        if workspace["revision"] is not None and not _is_sha(workspace["revision"]):
+            found.append("workspace.revision: is not null or a full SHA")
+        if workspace_verified and workspace["revision"] is None:
+            found.append("workspace.revision: is null, but the workspace is verified")
+        _check_listed(
+            found, "workspace", (HOST_CHECKOUT_SOURCE, workspace["problem"]), messages
+        )
+
+    repository = report["repository"]
+    repository_verified = False
+    if repository is not None and _has_keys(
+        found, "repository", repository, REPOSITORY_KEYS
+    ):
+        repository_verified = repository["status"] == "verified"
+        _check_repository(found, "repository", repository)
+        if isinstance(repository["expected"], dict):
+            source = repository["expected"].get("repository")
+            _check_listed(
+                found, "repository", (source, repository["problem"]), messages
+            )
+
+    toolchain = report["toolchain"]
+    if _has_keys(found, "toolchain", toolchain, SMOKE_TOOLCHAIN_KEYS):
+        assert isinstance(toolchain, dict)
+        for key, value in toolchain.items():
+            if value is not None and not _is_text(value):
+                found.append(f"toolchain.{key}: is not null or a non-empty string")
+
+    steps = report["steps"]
+    codes = ""
+    if not isinstance(steps, list) or len(steps) != len(SMOKE_STEPS):
+        found.append(f"steps: is not a list of the {len(SMOKE_STEPS)} steps")
+        steps = []
+    for index, (step, expected) in enumerate(zip(steps, SMOKE_STEPS, strict=False)):
+        name = f"steps[{index}]"
+        if not _has_keys(found, name, step, SMOKE_STEP_KEYS):
+            codes += "?"
+            continue
+        if step["name"] != expected:
+            found.append(f"{name}.name: {step['name']!r} is not {expected!r}")
+        outcome = step["outcome"]
+        codes += _OUTCOME_CODES.get(outcome, "?")
+        ran = (step["exit_status"], step["command"], step["log"])
+        if outcome == "not-run":
+            if ran != (None, None, None) or step["problem"] is not None:
+                found.append(f"{name}: did not run, but records a run")
+            continue
+        command = step["command"]
+        if not isinstance(command, list) or not all(_is_text(part) for part in command):
+            found.append(f"{name}.command: is not a list of strings")
+        if step["log"] != f"logs/{expected}.log":
+            found.append(f"{name}.log: {step['log']!r} is not the log of the step")
+        exit_status = step["exit_status"]
+        if exit_status is not None and type(exit_status) is not int:
+            found.append(f"{name}.exit_status: is not null or an integer")
+        if outcome == "passed" and (exit_status != 0 or step["problem"] is not None):
+            found.append(f"{name}: passed, but has a problem or a non-zero status")
+        if outcome == "failed":
+            if not _is_text(step["problem"]):
+                found.append(f"{name}: failed without a problem")
+            elif (SMOKE_SOURCE, step["problem"]) not in messages:
+                found.append(f"{name}.problem: is not listed under problems")
+    if "?" in codes or _OUTCOMES.fullmatch(codes) is None:
+        found.append("steps: has an undocumented outcome or a step after a failure")
+
+    unchanged = report["source_unchanged"]
+    any_ran = bool(codes.strip("N"))
+    if (unchanged is None) == any_ran or (
+        unchanged is not None and type(unchanged) is not bool
+    ):
+        found.append("source_unchanged: is not a boolean exactly when a step ran")
+
+    should_pass = (
+        workspace_verified
+        and repository_verified
+        and codes == "P" * len(SMOKE_STEPS)
+        and unchanged is True
+        and not problems
+    )
+    if (status == "passed") != should_pass:
+        found.append("status: passed does not match the evidence")
+    if status == "unavailable" and not (
+        workspace_verified
+        and repository_verified
+        and not any_ran
+        and isinstance(toolchain, dict)
+        and toolchain.get("cmake") is None
+        and [source for source, _ in messages] == [CMAKE_SOURCE]
+    ):
+        found.append(
+            "status: is unavailable, but a check failed, a step ran, or a "
+            "problem other than the missing toolchain is listed"
+        )
+    if status in ("failed", "unavailable") and not problems:
+        found.append("problems: is empty, but the smoke did not pass")
+    return found
+
+
+# A fake CMake and CTest for the Core smoke. They act on the paths that the
+# smoke passes, so the smoke can run without CMake or a compiler. Variables
+# change what they do:
+#   FAKE_SMOKE_FAIL     the step that fails with exit status 2
+#   FAKE_SMOKE_SLEEP    the step that sleeps for 60 seconds
+#   FAKE_SMOKE_VERSION  the output of cmake --version
+#   FAKE_SMOKE_PACKAGE  the OpenTLV_DIR that the examples record
+#   FAKE_SMOKE_TESTS    JSON: the tests that ctest lists, as name to output
+#   FAKE_SMOKE_TOUCH    a file name that the configure step creates in the source
+#   FAKE_SMOKE_RECORD   a file that receives each command and its environment
+FAKE_SMOKE_TOOL = r"""import json
+import os
+import shutil
+import sys
+import time
+from pathlib import Path
+
+tool, args = sys.argv[1], sys.argv[2:]
+expected = {
+    "opentlv-write": "12 34 00 03 AA BB CC",
+    "opentlv-read": "tag 12 34, value AA BB CC",
+    "opentlv-write-cpp": "12 34 00 03 AA BB CC",
+}
+if tool == "example":
+    outputs = json.loads(os.environ.get("FAKE_SMOKE_TESTS") or json.dumps(expected))
+    text = outputs[args[0]]
+    if text == "<fail>":
+        sys.exit(4)
+    print(text)
+    sys.exit(0)
+if args == ["--version"]:
+    print(os.environ.get("FAKE_SMOKE_VERSION", "cmake version 3.31.6"))
+    print()
+    print("CMake suite maintained and supported by Kitware (kitware.com/cmake).")
+    sys.exit(0)
+
+record = os.environ.get("FAKE_SMOKE_RECORD")
+if tool == "ctest":
+    step = "examples-test" if "-V" in args else "examples-output"
+elif args[0] == "-S":
+    source = Path(args[1])
+    step = "examples-configure" if source.name == "examples" else "configure"
+elif args[0] == "--build":
+    step = "examples-build" if Path(args[1]).name == "build-examples" else "build"
+else:
+    step = "install"
+if record:
+    with open(record, "a", encoding="utf-8") as stream:
+        variables = sorted(
+            key.upper()
+            for key in os.environ
+            if key.upper() in ("DESTDIR", "OPENTLV_DIR", "MSBUILDDISABLENODEREUSE")
+        )
+        stream.write(json.dumps([step, tool, args, os.getcwd(), variables]) + "\n")
+if os.environ.get("FAKE_SMOKE_SLEEP") == step:
+    time.sleep(60)
+if os.environ.get("FAKE_SMOKE_FAIL") == step:
+    print(f"fake {step} failure", file=sys.stderr)
+    sys.exit(2)
+
+if step == "configure":
+    Path(args[3]).mkdir(parents=True, exist_ok=True)
+    touch = os.environ.get("FAKE_SMOKE_TOUCH")
+    if touch:
+        (Path(args[1]) / touch).write_text("changed\n", encoding="utf-8")
+    print("-- The C compiler identification is Fake 1.0")
+    print(f"-- Build files have been written to: {Path(args[3]).as_posix()}")
+elif step == "install":
+    package = Path(args[args.index("--prefix") + 1]) / "lib" / "cmake" / "OpenTLV"
+    package.mkdir(parents=True, exist_ok=True)
+    (package / "OpenTLVConfig.cmake").write_text("", encoding="utf-8")
+    print(f"-- Installing: {package / 'OpenTLVConfig.cmake'}")
+elif step == "examples-configure":
+    build = Path(args[3])
+    build.mkdir(parents=True, exist_ok=True)
+    prefix = next(item for item in args if item.startswith("-DCMAKE_PREFIX_PATH="))
+    package = os.environ.get("FAKE_SMOKE_PACKAGE") or (
+        Path(prefix.split("=", 1)[1]) / "lib" / "cmake" / "OpenTLV"
+    ).as_posix()
+    (build / "CMakeCache.txt").write_text(
+        f"CMAKE_BUILD_TYPE:STRING=Release\nOpenTLV_DIR:PATH={package}\n",
+        encoding="utf-8",
+    )
+    print("-- The C compiler identification is Fake 1.0")
+    print("-- The CXX compiler identification is Fake++ 2.0")
+elif step == "examples-build":
+    # Like the real examples, the programs are built into the build tree.
+    shutil.copyfile(__file__, Path(args[1]) / "example.py")
+    print("fake examples-build")
+elif step == "examples-output":
+    names = json.loads(os.environ.get("FAKE_SMOKE_TESTS") or json.dumps(expected))
+    # Like CTest, list paths with / as the separator on every platform.
+    program = (Path.cwd() / "example.py").as_posix()
+    tests = [
+        {
+            "name": name,
+            "command": [Path(sys.executable).as_posix(), program, "example", name],
+            "properties": [
+                {"name": "WORKING_DIRECTORY", "value": Path.cwd().as_posix()}
+            ],
+        }
+        for name in names
+    ]
+    print(json.dumps({"kind": "ctestInfo", "version": {"major": 1}, "tests": tests}))
+else:
+    print(f"fake {step}")
+"""
+
+
+def make_fake_cmake(directory: Path) -> Path:
+    """Create a fake CMake and CTest in ``directory`` and return the CMake path.
+
+    On Windows they are batch files, ``cmake.cmd`` and ``ctest.cmd``, and
+    elsewhere shell scripts, ``cmake`` and ``ctest``. Both run
+    :data:`FAKE_SMOKE_TOOL` with the current interpreter.
+    """
+    directory.mkdir(parents=True, exist_ok=True)
+    script = directory / "fake_smoke_tool.py"
+    write_text(script, FAKE_SMOKE_TOOL)
+    for tool in ("cmake", "ctest"):
+        if sys.platform == "win32":
+            path = directory / f"{tool}.cmd"
+            lines = (
+                f'@"{sys.executable}" "{script}" {tool} %*',
+                "@exit /b %ERRORLEVEL%",
+            )
+            # Batch files keep CRLF line endings.
+            path.write_bytes("".join(f"{line}\r\n" for line in lines).encode())
+        else:
+            path = directory / tool
+            write_text(
+                path, f'#!/bin/sh\nexec "{sys.executable}" "{script}" {tool} "$@"\n'
+            )
+            path.chmod(0o755)
+    suffix = ".cmd" if sys.platform == "win32" else ""
+    return directory / f"cmake{suffix}"
+
+
+def fake_toolchain_commands(directory: Path) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Return command prefixes that run the fake CMake and CTest directly.
+
+    The interpreter runs :data:`FAKE_SMOKE_TOOL` without a batch file or
+    shell in between, so a time limit stops the tool itself.
+    """
+    directory.mkdir(parents=True, exist_ok=True)
+    script = directory / "fake_smoke_tool.py"
+    write_text(script, FAKE_SMOKE_TOOL)
+    return (
+        (sys.executable, str(script), "cmake"),
+        (sys.executable, str(script), "ctest"),
+    )
