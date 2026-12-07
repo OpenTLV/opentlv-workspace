@@ -17,6 +17,7 @@ from unittest import mock
 from tests.support import (
     FIXTURE_TIMEOUT_SECONDS,
     SYSTEM_GIT,
+    full_report_violations,
     git_is_isolated,
     isolate_git,
     make_checkout,
@@ -509,4 +510,189 @@ class SmokeReportViolationsTest(unittest.TestCase):
         report = failed_smoke_report()
         original = copy.deepcopy(report)
         smoke_report_violations(report)
+        self.assertEqual(report, original)
+
+
+PIN = "1" * 40
+WORKSPACE = "a" * 40
+
+
+def passed_full_report() -> dict[str, Any]:
+    """Return a passing aggregated report with the Core smoke."""
+    return {
+        "schema": "opentlv-full-integration",
+        "schema_version": 1,
+        "status": "passed",
+        "workspace": {"revision": WORKSPACE},
+        "options": {"transport": "https", "core_smoke": "remote"},
+        "platform": {"system": "Linux", "machine": "x86_64", "python": "3.13.1"},
+        "runs": [
+            {
+                "name": name,
+                "scope": "checkout-provenance",
+                "scenario": name,
+                "outcome": "passed",
+                "exit_status": 0,
+                "report": f"{name}.json",
+            }
+            for name in ("sibling", "remote")
+        ]
+        + [
+            {
+                "name": "core-smoke",
+                "scope": "core-runtime",
+                "scenario": "remote",
+                "outcome": "passed",
+                "exit_status": 0,
+                "report": "core-smoke/report.json",
+            }
+        ],
+        "repositories": [
+            {
+                "directory": "opentlv",
+                "repository": "github.com/OpenTLV/opentlv",
+                "revision": PIN,
+                "actual": {"sibling": PIN, "remote": PIN, "core-smoke": PIN},
+                "verified_in": ["sibling", "remote"],
+                "contract": "core-smoke",
+                "coverage": "runtime",
+            }
+        ],
+        "durations_ms": {"sibling": 10, "remote": 20, "core-smoke": 30, "total": 61},
+        "problems": [],
+    }
+
+
+def unavailable_full_report() -> dict[str, Any]:
+    """Return the passing aggregated report with an unavailable smoke."""
+    report = passed_full_report()
+    report["status"] = "failed"
+    report["runs"][2].update(outcome="unavailable", exit_status=3)
+    report["repositories"][0]["coverage"] = "checkout-only"
+    report["problems"] = [
+        {
+            "run": "core-smoke",
+            "source": "cmake",
+            "location": None,
+            "message": "cmake not found",
+        }
+    ]
+    return report
+
+
+def unrequested_full_report() -> dict[str, Any]:
+    """Return the passing aggregated report without the Core smoke."""
+    report = passed_full_report()
+    report["options"]["core_smoke"] = None
+    report["runs"][2].update(
+        scenario=None, outcome="not-requested", exit_status=None, report=None
+    )
+    report["repositories"][0]["actual"]["core-smoke"] = None
+    report["repositories"][0]["coverage"] = "checkout-only"
+    report["durations_ms"]["core-smoke"] = None
+    return report
+
+
+class FullReportViolationsTest(unittest.TestCase):
+    """The aggregated report check must reject every report that breaks the format."""
+
+    def assertRejected(self, report: dict[str, Any], expected: str) -> None:
+        violations = full_report_violations(report)
+        self.assertTrue(
+            any(expected in item for item in violations),
+            f"{expected!r} not in {violations}",
+        )
+
+    def test_documented_reports_are_accepted(self) -> None:
+        for report in (
+            passed_full_report(),
+            unavailable_full_report(),
+            unrequested_full_report(),
+        ):
+            with self.subTest(report=report["runs"][2]["outcome"]):
+                self.assertEqual(full_report_violations(report), [])
+
+    def test_keys_and_values(self) -> None:
+        report = passed_full_report()
+        del report["durations_ms"]
+        self.assertRejected(report, "report: has keys")
+        report = passed_full_report()
+        report["schema"] = "opentlv-core-smoke"
+        self.assertRejected(report, "schema:")
+        report = passed_full_report()
+        report["options"]["core_smoke"] = "both"
+        self.assertRejected(report, "options.core_smoke")
+        report = passed_full_report()
+        report["durations_ms"]["total"] = 1.5
+        self.assertRejected(report, "durations_ms.total")
+        report = passed_full_report()
+        report["durations_ms"]["total"] = None
+        self.assertRejected(report, "durations_ms.total: is null")
+        report = passed_full_report()
+        report["problems"] = [
+            {"run": "other", "source": "x", "location": None, "message": "y"}
+        ]
+        self.assertRejected(report, "problems[0].run")
+
+    def test_runs_follow_the_documented_order_and_outcomes(self) -> None:
+        report = passed_full_report()
+        report["runs"].reverse()
+        self.assertRejected(report, "runs[0].name")
+        report = passed_full_report()
+        report["runs"][0]["outcome"] = "unavailable"
+        self.assertRejected(report, "runs[0].outcome")
+        report = passed_full_report()
+        report["runs"][1]["exit_status"] = 1
+        self.assertRejected(report, "runs[1]: is passed, but its exit status")
+        report = passed_full_report()
+        report["runs"][2]["report"] = "/tmp/report.json"
+        self.assertRejected(report, "runs[2].report")
+        report = unavailable_full_report()
+        report["runs"][2]["exit_status"] = 0
+        self.assertRejected(report, "runs[2]: is unavailable")
+        report = unrequested_full_report()
+        report["runs"][2]["outcome"] = "passed"
+        self.assertRejected(report, "runs[2]: not-requested does not match")
+        report = passed_full_report()
+        report["runs"][2]["scenario"] = "sibling"
+        self.assertRejected(report, "runs[2].scenario")
+
+    def test_coverage_must_follow_the_evidence(self) -> None:
+        report = unavailable_full_report()
+        report["repositories"][0]["coverage"] = "runtime"
+        self.assertRejected(report, "coverage: 'runtime' is not 'checkout-only'")
+        report = passed_full_report()
+        report["repositories"][0]["verified_in"] = ["remote"]
+        self.assertRejected(report, "coverage: 'runtime' is not 'incomplete'")
+        report = passed_full_report()
+        report["repositories"][0]["actual"]["core-smoke"] = None
+        self.assertRejected(report, "actual.core-smoke")
+        report = passed_full_report()
+        report["repositories"][0]["actual"]["sibling"] = WORKSPACE
+        self.assertRejected(report, "differs from the pin in a verifying scenario")
+        report = passed_full_report()
+        report["repositories"][0]["verified_in"] = ["remote", "sibling"]
+        self.assertRejected(report, "verified_in")
+
+    def test_status_must_agree_with_the_evidence_and_problems(self) -> None:
+        report = unavailable_full_report()
+        report["status"] = "passed"
+        self.assertRejected(report, "status: is passed, but")
+        report = unavailable_full_report()
+        report["problems"] = []
+        self.assertRejected(report, "problems: is empty, but the run failed")
+        report = passed_full_report()
+        report["repositories"] = []
+        self.assertRejected(report, "status: is passed, but")
+        report = passed_full_report()
+        report["repositories"][0]["contract"] = None
+        self.assertRejected(report, "status: is passed, but")
+        report = passed_full_report()
+        report["workspace"]["revision"] = None
+        self.assertRejected(report, "status: is passed, but")
+
+    def test_reports_are_not_changed(self) -> None:
+        report = unavailable_full_report()
+        original = copy.deepcopy(report)
+        full_report_violations(report)
         self.assertEqual(report, original)

@@ -13,7 +13,8 @@ rules that validation enforces, how the workspace revision is recorded,
 which checkouts integration uses, the provenance report that records them,
 how full integration checks both scenarios and what coverage it gives each
 repository, the Core smoke that builds and runs the pinned Core revision,
-and how pins are reviewed and changed.
+the aggregated report that combines their evidence, and how pins are
+reviewed and changed.
 
 The manifest is separate from developer bootstrap. Bootstrap prepares
 checkouts on whatever branch a contributor works on and never reads the
@@ -129,7 +130,8 @@ implemented in `scripts/opentlv_workspace/selection.py`.
 `scripts/run_full_integration.py` runs both in
 [full integration](#full-integration). Neither builds a component;
 `scripts/run_core_smoke.py` builds and runs the pinned Core revision in
-either scenario, as the [Core smoke](#core-smoke) describes.
+either scenario, as the [Core smoke](#core-smoke) describes, and full
+integration can run it after both scenarios.
 
 ### Sibling scenario
 
@@ -424,10 +426,11 @@ rejects a version that it does not support.
 both checkout scenarios, sibling first and remote second, and accepts the
 result only if the evidence of both is complete and consistent. It runs
 the existing check and repeats none of its checkout logic, and it states
-the [coverage](#coverage) that the run gives each pinned repository. The
-[Core smoke](#core-smoke) runs separately. Combining its report with the
-provenance reports, an aggregated report, and a hosted workflow are not
-part of full integration yet; they belong to [#10].
+the [coverage](#coverage) that the run gives each pinned repository. On
+request it also runs the [Core smoke](#core-smoke) and judges its report
+in the same way. It combines all of this evidence in one
+[aggregated report](#aggregated-report). A hosted workflow that runs it
+belongs to [#10].
 
 ### Running full integration
 
@@ -436,11 +439,14 @@ Run it from any directory:
 ```sh
 python scripts/run_full_integration.py
 python scripts/run_full_integration.py --transport ssh
+python scripts/run_full_integration.py --core-smoke remote
 ```
 
 | Option | Meaning |
 | --- | --- |
-| `--transport https` or `--transport ssh` | The transport of the remote URLs in the remote scenario. The default is HTTPS. |
+| `--transport https` or `--transport ssh` | The transport of the remote URLs in the remote scenario and in a remote Core smoke. The default is HTTPS. |
+| `--core-smoke sibling` or `--core-smoke remote` | Also run the [Core smoke](#core-smoke) in this [checkout scenario](#checkout-scenarios), after both scenarios. By default the smoke does not run. |
+| `--cmake PATH` | The CMake executable of the Core smoke, with CTest next to it. Only with `--core-smoke`. The default is found on the absolute `PATH` directories. |
 | `--output DIR` | Where to write the reports. The default is `build/integration/full` in the host checkout, which Git ignores. |
 | `--git PATH` | The Git executable. The default is found on the absolute `PATH` directories. |
 | `--root PATH` | The host checkout. The default is the checkout of the script. |
@@ -452,11 +458,24 @@ script and this command:
 python scripts/check_integration.py <scenario> --root <host checkout> --transport <transport> --report <output>/<scenario>.json
 ```
 
-`--git` is passed on when it is given. The same command reproduces one
-scenario on its own. The output of each check appears under a heading such
-as `== Scenario 1 of 2: sibling ==`. A failed scenario never stops the
-next one, and neither check reads the report of the other, so each
-scenario keeps its own outcome and report.
+With `--core-smoke`, the smoke runs last, in its own process, with this
+command:
+
+```sh
+python scripts/run_core_smoke.py <scenario> --root <host checkout> --transport <transport> --output <output>/core-smoke
+```
+
+`--git` is passed on to every command, and `--cmake` to the smoke, when
+they are given. The same commands reproduce one scenario or the smoke on
+its own. The output of each run appears under a heading such as
+`== Scenario 1 of 2: sibling ==` or `== Core smoke: remote ==`. A failed
+scenario never stops the next one or the smoke, and no run reads the
+report of another, so each keeps its own outcome and report.
+
+One smoke is enough: both scenarios verify the same pinned commit, so the
+smoke of either builds the same source. The remote scenario builds a fresh
+checkout and needs network access; the sibling scenario builds the
+contributor's checkout, which must be at the pin.
 
 Both scenarios check the same host checkout, which must stay free of
 untracked files. Choose an `--output` directory outside the host checkout
@@ -510,6 +529,10 @@ The evidence of a scenario is rejected if:
   no repository, because the check lists none when it cannot resolve its
   plan.
 - The report says `"failed"` but lists no problem.
+- An entry of `problems` is not an object with a `source` and a `message`
+  string and a `location` string or `null`, or the actual revision of a
+  repository is neither `null` nor a full commit name. Full integration
+  copies these values into the [aggregated report](#aggregated-report).
 
 Because each report is compared with the manifest, two reports that miss
 the same repository cannot pass by agreeing with each other. The reports
@@ -517,22 +540,80 @@ that are not rejected must also record the same workspace revision and the
 same pinned repositories and revisions. A difference fails the run as a
 problem across the scenarios.
 
-The script prints the outcome of each scenario with the exit status of its
-check and the path of its report, and one `error:` line on standard error
-for each rejected piece of evidence, each difference, and each problem
-with the pins.
+### Core smoke outcome
+
+With `--core-smoke`, full integration gives the smoke one outcome:
+
+| Outcome | Meaning |
+| --- | --- |
+| `passed` | The smoke exited with status `0`, and its report says `passed`. |
+| `failed` | The smoke exited with status `1`, and its report says `failed` and records why. |
+| `unavailable` | The smoke exited with status `3`, and its report says `unavailable`: the checks passed, but no CMake could run the smoke. |
+| `rejected` | The evidence of the smoke is missing or cannot be trusted. |
+| `not-requested` | `--core-smoke` was not given, so the smoke did not run. |
+
+Only `passed` and `not-requested` let the run pass. An unavailable smoke
+fails the run: it was asked for runtime coverage and obtained none, which
+is never success.
+
+As for a scenario, the report of an earlier smoke, `core-smoke/report.json`
+in the output directory, is removed first, and the smoke is rejected and
+not run if it cannot be removed. The evidence of the smoke is rejected if:
+
+- The smoke cannot be started, or exits with a status other than `0`, `1`,
+  or `3`.
+- It writes no report, or the report is not a JSON object encoded in UTF-8.
+- The `schema` or `schema_version` of the report is not the
+  [smoke report](#smoke-report) version that this document describes, or a
+  value that these rules read is missing or has the wrong type: the
+  workspace and the repository entry as in a provenance report, every step
+  by its name in the documented order with an outcome of `"passed"`,
+  `"failed"`, or `"not-run"` and an integer or `null` exit status,
+  `source_unchanged` as `true`, `false`, or `null`, and `problems` as in a
+  provenance report.
+- The report names another scenario than `--core-smoke`, or its `status`
+  is not `"passed"`, `"failed"`, or `"unavailable"`.
+- The `status` does not match the exit status: `0` for `"passed"`, `1` for
+  `"failed"`, and `3` for `"unavailable"`.
+- The report says `"passed"` or `"unavailable"`, but the workspace is not
+  verified with a recorded revision, or no Core checkout is recorded, or it
+  is not verified at its pin with every check passed, or the pins of the
+  host checkout could not be read.
+- The report says `"passed"`, but a step did not pass, `source_unchanged`
+  is not `true`, or a problem is listed.
+- The report says `"unavailable"`, but a step ran, `source_unchanged` is
+  not `null`, or the problems are not exactly the one problem with the
+  source `cmake`.
+- The report says `"failed"` but lists no problem.
+- The report records a Core checkout, but its directory, repository, or
+  pinned revision is not the Core pin of the manifest, or the manifest pins
+  no Core repository.
+
+An accepted smoke report must also record the workspace revision that the
+accepted provenance reports record. A smoke report from another workspace
+revision is stale, and the difference fails the run as a problem across
+the runs.
+
+### Full integration result
+
+The script prints the outcome of each scenario and of the smoke with the
+exit status of its run and the path of its report, the
+[coverage](#coverage), and one `error:` line on standard error for each
+rejected piece of evidence, each difference, and each problem with the
+pins. It then writes the [aggregated report](#aggregated-report) and prints
+its path.
 
 | Exit status | Meaning |
 | --- | --- |
-| `0` | Both scenarios passed, their evidence was accepted, their reports agree, and every pinned repository has a known [runtime contract](#coverage). |
-| `1` | A scenario failed, its evidence was rejected, the reports disagree, the pins cannot be resolved, or a pinned repository has no known runtime contract. |
-| `2` | Usage error. No scenario runs, and no report is written or removed. |
+| `0` | Both scenarios passed, a requested Core smoke passed, all evidence was accepted and agrees, every pinned repository has a known [runtime contract](#coverage), and the aggregated report was written. |
+| `1` | A scenario or the smoke failed, the smoke was unavailable, evidence was rejected, the reports disagree, the pins cannot be resolved, a pinned repository has no known runtime contract, or the aggregated report could not be removed before the run or written after it. |
+| `2` | Usage error, including `--cmake` without `--core-smoke`. Nothing runs, and no report is written or removed. |
 
 ### Coverage
 
-Full integration verifies checkouts and runs nothing from them, so its
-coverage of every pinned repository is checkout provenance only: evidence
-that integration has the reviewed source, never that the source builds or
+The checks verify checkouts and run nothing from them, so their coverage
+of every pinned repository is checkout provenance: evidence that
+integration has the reviewed source, never that the source builds or
 works. Runtime coverage comes only from a runtime check that the owner of
 the repository supports. `scripts/opentlv_workspace/coverage.py` records
 the runtime contract of each managed repository:
@@ -540,7 +621,7 @@ the runtime contract of each managed repository:
 | Repository | Runtime contract | Coverage |
 | --- | --- | --- |
 | `github.com/OpenTLV/.github` | None | Checkout provenance only, in every run. |
-| `github.com/OpenTLV/opentlv` | The [Core smoke](#core-smoke) | Checkout provenance in full integration. Runtime coverage only from a smoke report that says `"passed"`; the smoke runs separately. |
+| `github.com/OpenTLV/opentlv` | The [Core smoke](#core-smoke) | Checkout provenance, and runtime coverage only from a Core smoke whose outcome in the same run is `passed`. |
 
 The community repository, `github.com/OpenTLV/.github`, holds the shared
 community files and workflows of the organization. It contributes verified
@@ -561,21 +642,35 @@ checkout provenance and nothing else:
   Core checkout. The workflows of the community repository run only in
   its own CI.
 
-After the outcome of each scenario, the script prints the coverage of
-each pinned repository, in inventory order. For a passing run:
+Each pinned repository gets one coverage class:
 
-```text
-Coverage: checkout provenance only; nothing from a checkout was run
-  .github (github.com/OpenTLV/.github): checkout-only, verified in sibling and remote; no runtime contract, so nothing from it is ever run
-  opentlv (github.com/OpenTLV/opentlv): checkout-only, verified in sibling and remote; runtime coverage only from a passed Core smoke, which full integration does not run
-```
+| Coverage | Meaning |
+| --- | --- |
+| `runtime` | Both scenarios verified the checkout, the runtime contract is the Core smoke, and the smoke passed. |
+| `checkout-only` | Both scenarios verified the checkout, and nothing from it ran or the runtime check did not pass. |
+| `incomplete` | A scenario did not verify the checkout, so the run gives the repository no coverage. A passed smoke never makes up for it. |
 
 A scenario counts as verifying a checkout only if its evidence was
 accepted and its report entry for the repository is `"verified"`, with
-every check passed and the pinned repository and revision found. A
-checkout that one scenario did not verify is shown, for example, as
-`verified in remote only, not in sibling`. If the pins cannot be
-resolved, the coverage is reported as unknown.
+every check passed and the pinned repository and revision found.
+
+After the outcome of each run, the script prints the coverage of each
+pinned repository, in inventory order. For a passing run without the
+smoke:
+
+```text
+Coverage: checkout provenance only; nothing from a checkout was run
+  .github (github.com/OpenTLV/.github): checkout-only: verified in sibling and remote; no runtime contract, so nothing from it is ever run
+  opentlv (github.com/OpenTLV/opentlv): checkout-only: verified in sibling and remote; no runtime coverage, because the Core smoke was not requested
+```
+
+With `--core-smoke remote` and a passed smoke, Core is shown as
+`runtime: verified in sibling and remote; the Core smoke passed`. A smoke
+that failed, was unavailable, or left rejected evidence is named as the
+reason for no runtime coverage. A checkout that one scenario did not verify
+is shown, for example, as `incomplete: verified in remote only, not in
+sibling`. If the pins cannot be resolved, the coverage is reported as
+unknown.
 
 The coverage fails closed. A pinned repository without a runtime contract
 in `scripts/opentlv_workspace/coverage.py` fails the run, because whether
@@ -584,21 +679,189 @@ of [changing the inventory](inventory.md#changing-the-inventory). Full
 integration passes only if every pinned repository has a known contract
 and a checkout that both scenarios verified.
 
-The provenance reports are unchanged: they record checkout evidence,
-whatever the contract. Recording the coverage of each repository in a
-JSON report, together with the result of the Core smoke, belongs to the
-aggregated report of [#74].
+The provenance and smoke reports are unchanged: they record their own
+evidence, whatever the contract. The coverage of each repository is
+recorded in the [aggregated report](#aggregated-report).
+
+### Aggregated report
+
+Full integration writes `full-integration.json` into its output directory
+after every run, also when the run fails. Only a usage error, or an
+aggregated report of an earlier run that cannot be removed, stops it before
+anything runs. It combines the evidence of the run in one JSON object, encoded in
+UTF-8 with LF line endings, with the keys in this order:
+
+| Key | Value |
+| --- | --- |
+| `schema` | Always `"opentlv-full-integration"`. |
+| `schema_version` | The report format version. The current version is `1`. |
+| `status` | `"passed"` if the run passed, as the [exit status](#full-integration-result) `0` describes, otherwise `"failed"`. |
+| `workspace` | An object with `revision`, the [workspace revision](#workspace-revision) that every accepted report records. `null` if no accepted report records one, or if they disagree. |
+| `options` | An object with `transport`, `"https"` or `"ssh"`, and `core_smoke`, the scenario of the smoke or `null` if it was not requested. |
+| `platform` | An object with `system` and `machine`, the operating system and processor architecture as Python reports them, such as `Windows` and `AMD64`, or `null` if unknown, and `python`, the Python version that ran full integration, such as `3.13.1`. |
+| `runs` | One [run entry](#run-entries) each for `sibling`, `remote`, and `core-smoke`, in this order. |
+| `repositories` | One [repository entry](#aggregated-repository-entries) per pin, in inventory order. Empty if the pins cannot be resolved. |
+| `durations_ms` | How long each run took, in whole milliseconds: `sibling`, `remote`, and `core-smoke`, each `null` if the run did not start, and `total`, the whole run including reading the pins. |
+| `problems` | Every problem, as [problem entries](#aggregated-problems). |
+
+The workspace revision, the options, and the platform form the execution
+identity of the run. The workspace revision and the pins identify what was
+checked; the options and the platform how and where.
+
+#### Run entries
+
+| Key | Value |
+| --- | --- |
+| `name` | `"sibling"`, `"remote"`, or `"core-smoke"`. |
+| `scope` | What the run checks: `"checkout-provenance"` for a scenario, the checkouts of every pinned repository, and `"core-runtime"` for the smoke, the build, installation, and examples of Core. |
+| `scenario` | The checkout scenario of the run, or `null` for a smoke that was not requested. |
+| `outcome` | The [scenario outcome](#scenario-outcomes) or the [Core smoke outcome](#core-smoke-outcome). |
+| `exit_status` | The exit status of the run, or `null` if it did not start. |
+| `report` | The report that the run wrote, relative to the output directory: `sibling.json`, `remote.json`, or `core-smoke/report.json`. `null` if the run did not start or wrote no report, so the report of an earlier run is never named. The logs of the smoke are in `core-smoke/logs/`, as its report lists them. |
+
+#### Aggregated repository entries
+
+| Key | Value |
+| --- | --- |
+| `directory` | The inventory `directory`. |
+| `repository` | The repository identity of the pin. |
+| `revision` | The pinned revision. |
+| `actual` | An object with `sibling`, `remote`, and `core-smoke`: the revision at `HEAD` that the accepted report of each run recorded for the checkout, or `null` if the run did not check it, its evidence was rejected, or the revision was not read. The smoke checks only Core. |
+| `verified_in` | The scenarios that verified the checkout, in scenario order. |
+| `contract` | The runtime contract, `"none"` or `"core-smoke"`, or `null` if the repository is not classified, which fails the run. |
+| `coverage` | The [coverage class](#coverage): `"runtime"`, `"checkout-only"`, or `"incomplete"`. |
+
+#### Aggregated problems
+
+| Key | Value |
+| --- | --- |
+| `run` | The run that the problem belongs to, or `null` for a problem across the runs, such as a difference between the reports, pins that cannot be resolved, or an unclassified repository. |
+| `source` | The `source` of the problem in the accepted report of the run, or `"full integration"` for a problem that full integration found itself. |
+| `location` | The `location` of the problem in the accepted report; for rejected evidence, the path of the report relative to the output directory; otherwise `null`. |
+| `message` | What is wrong. |
+
+The problems appear in the order of the runs, then the problems across
+the runs. An accepted report contributes its own problems. A rejected
+report contributes only why it was rejected: nothing else from it is
+trusted, so it contributes no revision either.
+
+The report fails closed. It says `"passed"` only when the run exits with
+status `0`, and then it lists no problem. A report that says `"failed"`
+lists at least one problem. A consumer must treat a run as successful only
+if `status` is `"passed"`, and as giving runtime coverage of a repository
+only if its `coverage` is `"runtime"`.
+
+Everything except `durations_ms` is deterministic: two runs of the same
+workspace revision with the same checkouts, options, platform, and Python
+version write the same values. To compare two runs, ignore
+`durations_ms`.
+
+The report follows the [sensitive data](#sensitive-data) rules of a
+provenance report. Paths of reports are relative to the output directory.
+Every message and location, also those copied from another report, is
+redacted again, with the host checkout as `<workspace>`, the system
+temporary directory as `<temporary>`, the home directory as `~`, and the
+output directory as `<output>`.
+
+`schema_version` changes under the same rules as the
+[provenance report version](#report-versioning).
+
+A run with an unavailable Core smoke, shortened to the Core entry:
+
+```json
+{
+  "schema": "opentlv-full-integration",
+  "schema_version": 1,
+  "status": "failed",
+  "workspace": {
+    "revision": "0fe5c4f67251828fd137f90cf639b7b2b795eac5"
+  },
+  "options": {
+    "transport": "https",
+    "core_smoke": "remote"
+  },
+  "platform": {
+    "system": "Linux",
+    "machine": "x86_64",
+    "python": "3.13.1"
+  },
+  "runs": [
+    {
+      "name": "sibling",
+      "scope": "checkout-provenance",
+      "scenario": "sibling",
+      "outcome": "passed",
+      "exit_status": 0,
+      "report": "sibling.json"
+    },
+    {
+      "name": "remote",
+      "scope": "checkout-provenance",
+      "scenario": "remote",
+      "outcome": "passed",
+      "exit_status": 0,
+      "report": "remote.json"
+    },
+    {
+      "name": "core-smoke",
+      "scope": "core-runtime",
+      "scenario": "remote",
+      "outcome": "unavailable",
+      "exit_status": 3,
+      "report": "core-smoke/report.json"
+    }
+  ],
+  "repositories": [
+    {
+      "directory": "opentlv",
+      "repository": "github.com/OpenTLV/opentlv",
+      "revision": "e5e559376b1063980c60f03342d9ed1d21a201b9",
+      "actual": {
+        "sibling": "e5e559376b1063980c60f03342d9ed1d21a201b9",
+        "remote": "e5e559376b1063980c60f03342d9ed1d21a201b9",
+        "core-smoke": "e5e559376b1063980c60f03342d9ed1d21a201b9"
+      },
+      "verified_in": [
+        "sibling",
+        "remote"
+      ],
+      "contract": "core-smoke",
+      "coverage": "checkout-only"
+    }
+  ],
+  "durations_ms": {
+    "sibling": 412,
+    "remote": 2871,
+    "core-smoke": 655,
+    "total": 3964
+  },
+  "problems": [
+    {
+      "run": "core-smoke",
+      "source": "cmake",
+      "location": null,
+      "message": "cmake not found in the absolute PATH directories; install CMake 3.15 or newer with a C99 and a C++17 compiler and add it to PATH, or pass its location with --cmake"
+    }
+  ]
+}
+```
 
 ### What full integration changes
 
-Full integration writes only the report of each scenario into its output
-directory, replacing the reports of an earlier run. The checks change
-nothing else: the sibling scenario only inspects the existing checkouts,
-and the remote scenario removes its temporary directory before its check
-exits, also after a failure. Remotes are only read. The reports are kept
-after a failure, and the [sensitive data](#sensitive-data) rules of the
-check apply to them unchanged. As with the check, the console output keeps
-absolute paths and is meant for the person who runs the script.
+Full integration writes only into its output directory: the report of each
+scenario, the report and logs of a requested smoke under `core-smoke/`, and
+the aggregated report, replacing those of an earlier run. The aggregated
+report of an earlier run is removed before anything runs; if it cannot be
+removed, nothing runs and the run fails, so an old aggregated report never
+outlives a run. The checks change nothing else: the sibling scenario only
+inspects the existing checkouts, and the remote scenario removes its
+temporary directory before its check exits, also after a failure. The
+smoke only reads the Core checkout and removes its temporary directories,
+as [what the smoke changes](#what-the-smoke-changes) describes. Remotes are
+only read. The reports are kept after a failure, and the
+[sensitive data](#sensitive-data) rules of the check apply to them
+unchanged. As with the check, the console output keeps absolute paths and
+is meant for the person who runs the script.
 
 ## Core smoke
 
@@ -911,5 +1174,4 @@ error. The `check-inventory` pre-commit hook and CI run it, as described in
 [inventory validation](inventory.md#validation).
 
 [#10]: https://github.com/OpenTLV/opentlv-workspace/issues/10
-[#74]: https://github.com/OpenTLV/opentlv-workspace/issues/74
 [TOML 1.0]: https://toml.io/en/v1.0.0

@@ -18,18 +18,25 @@ from opentlv_workspace import full_integration
 from opentlv_workspace.coverage import RuntimeContract
 from opentlv_workspace.full_integration import (
     SCENARIOS,
+    CoverageClass,
     FullResult,
     RepositoryCoverage,
     ScenarioOutcome,
     ScenarioResult,
+    SmokeOutcome,
+    SmokeResult,
     check_command,
     compare_scenarios,
+    compare_smoke,
     read_pins,
     read_report,
     report_problems,
     repository_coverage,
     run_full_integration,
     run_scenario,
+    run_smoke,
+    smoke_command,
+    smoke_problems,
 )
 from opentlv_workspace.remotes import Transport
 from opentlv_workspace.selection import Scenario
@@ -38,6 +45,7 @@ from tests.support import (
     make_host,
     manifest_text,
     report_violations,
+    smoke_report_violations,
     write_text,
 )
 
@@ -56,9 +64,10 @@ REPOSITORY_CHECKS = (
     "clean-work-tree",
 )
 
-# Stands in for scripts/check_integration.py. It logs its arguments, writes
-# the report text that behavior.json gives for its scenario, if any, and
-# exits with the status given there.
+# Stands in for scripts/check_integration.py and scripts/run_core_smoke.py.
+# It logs its arguments, writes the report text that behavior.json gives for
+# its scenario, or for "smoke" if it was given --output as the smoke is, if
+# any, and exits with the status given there.
 FAKE_CHECK = """import json
 import sys
 from pathlib import Path
@@ -68,13 +77,26 @@ args = sys.argv[1:]
 with open(here / "calls.log", "a", encoding="utf-8") as log:
     log.write(json.dumps(args) + "\\n")
 behavior = json.loads((here / "behavior.json").read_text(encoding="utf-8"))
-plan = behavior[args[0]]
-if plan["text"] is not None:
+if "--output" in args:
+    plan = behavior["smoke"]
+    report = Path(args[args.index("--output") + 1]) / "report.json"
+else:
+    plan = behavior[args[0]]
     report = Path(args[args.index("--report") + 1])
+if plan["text"] is not None:
     report.parent.mkdir(parents=True, exist_ok=True)
     report.write_text(plan["text"], encoding="utf-8")
 sys.exit(plan["exit"])
 """
+SMOKE_STEPS = (
+    "configure",
+    "build",
+    "install",
+    "examples-configure",
+    "examples-build",
+    "examples-test",
+    "examples-output",
+)
 
 
 def make_report(
@@ -139,12 +161,99 @@ def make_report(
     }
 
 
+def make_smoke_report(
+    scenario: str = "remote",
+    *,
+    status: str = "passed",
+    workspace_revision: str | None = WORKSPACE_REVISION,
+    pin: tuple[str, str, str] = PINS[1],
+) -> dict[str, Any]:
+    """Return a Core smoke report in the documented format.
+
+    A failed report has a failed build step, and an unavailable one no
+    CMake.
+    """
+    directory, repository, revision = pin
+    identity = {"repository": repository, "revision": revision}
+    steps = []
+    for position, name in enumerate(SMOKE_STEPS):
+        ran = status == "passed" or (status == "failed" and position < 2)
+        failed_step = status == "failed" and position == 1
+        steps.append(
+            {
+                "name": name,
+                "outcome": (
+                    "failed" if failed_step else ("passed" if ran else "not-run")
+                ),
+                "exit_status": (2 if failed_step else 0) if ran else None,
+                "command": ["cmake", name] if ran else None,
+                "log": f"logs/{name}.log" if ran else None,
+                "problem": (
+                    "cmake failed with exit status 2; see logs/build.log"
+                    if failed_step
+                    else None
+                ),
+            }
+        )
+    problems = []
+    if status == "failed":
+        problems.append(
+            {
+                "source": "core smoke",
+                "location": "build",
+                "message": "cmake failed with exit status 2; see logs/build.log",
+            }
+        )
+    elif status == "unavailable":
+        problems.append(
+            {"source": "cmake", "location": None, "message": "cmake not found"}
+        )
+    return {
+        "schema": "opentlv-core-smoke",
+        "schema_version": 1,
+        "status": status,
+        "scenario": scenario,
+        "workspace": {
+            "revision": workspace_revision,
+            "status": "verified",
+            "checks": dict.fromkeys(WORKSPACE_CHECKS, "passed"),
+            "problem": None,
+        },
+        "repository": {
+            "directory": directory,
+            "expected": identity,
+            "actual": dict(identity),
+            "status": "verified",
+            "checks": dict.fromkeys(REPOSITORY_CHECKS, "passed"),
+            "problem": None,
+        },
+        "toolchain": {
+            "system": "Linux",
+            "machine": "x86_64",
+            "cmake": None if status == "unavailable" else "3.31.6",
+            "c_compiler": None if status == "unavailable" else "GNU 13.3.0",
+            "cxx_compiler": None if status == "unavailable" else "GNU 13.3.0",
+        },
+        "steps": steps,
+        "source_unchanged": None if status == "unavailable" else True,
+        "problems": problems,
+    }
+
+
 def passed(scenario: Scenario) -> tuple[int, dict[str, Any]]:
     return 0, make_report(scenario.value)
 
 
 def failed(scenario: Scenario) -> tuple[int, dict[str, Any]]:
     return 1, make_report(scenario.value, status="failed")
+
+
+# The exit status of the smoke for each status of its report.
+SMOKE_EXITS = {"passed": 0, "failed": 1, "unavailable": 3}
+
+
+def smoke(status: str = "passed", **options: Any) -> tuple[int, dict[str, Any]]:
+    return SMOKE_EXITS[status], make_smoke_report(status=status, **options)
 
 
 class FakeCheckTest(unittest.TestCase):
@@ -163,8 +272,10 @@ class FakeCheckTest(unittest.TestCase):
     def behave(self, **plans: tuple[int, object]) -> None:
         """Set the exit status and report of the fake check per scenario.
 
-        A report is a JSON object, raw text, or ``None`` for no report.
+        ``smoke`` sets those of the fake smoke, which passes by default. A
+        report is a JSON object, raw text, or ``None`` for no report.
         """
+        plans.setdefault("smoke", smoke())
         behavior = {}
         for scenario, (status, report) in plans.items():
             text = report if isinstance(report, str | None) else json.dumps(report)
@@ -179,7 +290,12 @@ class FakeCheckTest(unittest.TestCase):
 
     def run_all(self, **options: Any) -> FullResult:
         return run_full_integration(
-            self.root, self.output, Transport.SSH, script=self.script, **options
+            self.root,
+            self.output,
+            Transport.SSH,
+            script=self.script,
+            smoke_script=self.script,
+            **options,
         )
 
     def run_one(self, scenario: Scenario) -> ScenarioResult:
@@ -399,9 +515,10 @@ class RunScenarioTest(FakeCheckTest):
         result = self.run_one(Scenario.SIBLING)
         self.assert_rejected(
             result,
-            f"{path}: the report of an earlier run cannot be removed",
+            "the report of an earlier run cannot be removed",
             "the scenario was not run",
         )
+        self.assertNotIn(str(path), " ".join(result.problems))
         self.assertIsNone(result.returncode)
         self.assertEqual(self.calls(), [])
 
@@ -413,9 +530,11 @@ class RunScenarioTest(FakeCheckTest):
         ):
             result = self.run_one(Scenario.REMOTE)
         self.assert_rejected(
-            result, "the check cannot be started: No such file or directory"
+            result,
+            f"the check {self.script} cannot be started: No such file or directory",
         )
         self.assertIsNone(result.returncode)
+        self.assertIsNone(result.duration)
 
     def test_unreadable_reports_are_rejected(self) -> None:
         for text, expected in (
@@ -803,7 +922,7 @@ class RepositoryCoverageTest(FakeCheckTest):
         self.assertFalse(community.complete)
         self.assertEqual(
             community.summary,
-            "checkout-only, verified in remote only, not in sibling; no runtime "
+            "incomplete: verified in remote only, not in sibling; no runtime "
             "contract, so nothing from it is ever run",
         )
 
@@ -824,7 +943,7 @@ class RepositoryCoverageTest(FakeCheckTest):
         self.assertEqual(self.verified(result), {".github": (), "opentlv": ()})
         self.assertEqual(
             result.coverage[0].summary,
-            "checkout-only, verified in no scenario; no runtime contract, so "
+            "incomplete: verified in no scenario; no runtime contract, so "
             "nothing from it is ever run",
         )
 
@@ -859,7 +978,7 @@ class RepositoryCoverageTest(FakeCheckTest):
         self.assertFalse(other.complete)
         self.assertEqual(
             other.summary,
-            "checkout-only, verified in sibling and remote; no known runtime contract",
+            "checkout-only: verified in sibling and remote; no known runtime contract",
         )
         # Even without the problem, the result cannot pass.
         self.assertFalse(FullResult(tuple(results), (), coverage).passed)
@@ -895,13 +1014,60 @@ class RepositoryCoverageTest(FakeCheckTest):
             FullResult(result.scenarios, (), (partial, result.coverage[1])).passed
         )
 
-    def test_core_summary_never_claims_runtime_coverage(self) -> None:
-        core = RepositoryCoverage(*PINS[1], RuntimeContract.CORE_SMOKE, SCENARIOS)
+    def test_core_summary_claims_runtime_coverage_only_from_a_passed_smoke(
+        self,
+    ) -> None:
+        expected = {
+            SmokeOutcome.NOT_REQUESTED: (
+                "checkout-only: verified in sibling and remote; no runtime "
+                "coverage, because the Core smoke was not requested"
+            ),
+            SmokeOutcome.PASSED: (
+                "runtime: verified in sibling and remote; the Core smoke passed"
+            ),
+            SmokeOutcome.FAILED: (
+                "checkout-only: verified in sibling and remote; no runtime "
+                "coverage, because the Core smoke failed"
+            ),
+            SmokeOutcome.UNAVAILABLE: (
+                "checkout-only: verified in sibling and remote; no runtime "
+                "coverage, because the Core smoke was unavailable"
+            ),
+            SmokeOutcome.REJECTED: (
+                "checkout-only: verified in sibling and remote; no runtime "
+                "coverage, because the evidence of the Core smoke was rejected"
+            ),
+        }
+        for outcome, summary in expected.items():
+            with self.subTest(smoke=outcome):
+                core = RepositoryCoverage(
+                    *PINS[1], RuntimeContract.CORE_SMOKE, SCENARIOS, outcome
+                )
+                self.assertEqual(core.summary, summary)
         self.assertEqual(
-            core.summary,
-            "checkout-only, verified in sibling and remote; runtime coverage only "
-            "from a passed Core smoke, which full integration does not run",
+            RepositoryCoverage(
+                *PINS[1], RuntimeContract.CORE_SMOKE, SCENARIOS
+            ).classification,
+            CoverageClass.CHECKOUT_ONLY,
         )
+
+    def test_a_passed_smoke_never_covers_an_unverified_checkout(self) -> None:
+        core = RepositoryCoverage(
+            *PINS[1],
+            RuntimeContract.CORE_SMOKE,
+            (Scenario.REMOTE,),
+            SmokeOutcome.PASSED,
+        )
+        self.assertIs(core.classification, CoverageClass.INCOMPLETE)
+        self.assertTrue(core.summary.startswith("incomplete: verified in remote "))
+
+    def test_a_passed_smoke_never_covers_a_repository_without_its_contract(
+        self,
+    ) -> None:
+        community = RepositoryCoverage(
+            *PINS[0], RuntimeContract.NONE, SCENARIOS, SmokeOutcome.PASSED
+        )
+        self.assertIs(community.classification, CoverageClass.CHECKOUT_ONLY)
 
 
 class CheckCommandTest(unittest.TestCase):
@@ -932,6 +1098,493 @@ class CheckCommandTest(unittest.TestCase):
     def test_check_script_is_the_pinned_integration_check(self) -> None:
         self.assertEqual(full_integration.CHECK_SCRIPT.name, "check_integration.py")
         self.assertTrue(full_integration.CHECK_SCRIPT.is_file())
+
+    def test_smoke_command_writes_into_the_core_smoke_directory(self) -> None:
+        with mock.patch.object(sys, "flags", SimpleNamespace(dont_write_bytecode=True)):
+            command = smoke_command(
+                Scenario.SIBLING,
+                Path("host"),
+                Path("out"),
+                Transport.SSH,
+                git=Path("git"),
+                cmake=Path("cmake"),
+            )
+        self.assertEqual(
+            command,
+            [
+                sys.executable,
+                "-B",
+                str(full_integration.SMOKE_SCRIPT),
+                "sibling",
+                "--root",
+                "host",
+                "--transport",
+                "ssh",
+                "--output",
+                str(Path("out") / "core-smoke"),
+                "--git",
+                "git",
+                "--cmake",
+                "cmake",
+            ],
+        )
+        self.assertEqual(full_integration.SMOKE_SCRIPT.name, "run_core_smoke.py")
+        self.assertTrue(full_integration.SMOKE_SCRIPT.is_file())
+
+
+class RunSmokeTest(FakeCheckTest):
+    def smoke_result(self) -> SmokeResult:
+        return run_smoke(
+            Scenario.REMOTE,
+            self.root,
+            self.output,
+            PINS,
+            Transport.SSH,
+            script=self.script,
+        )
+
+    def test_fixture_reports_follow_the_documented_format(self) -> None:
+        for status in ("passed", "failed", "unavailable"):
+            with self.subTest(status=status):
+                report = make_smoke_report(status=status)
+                self.assertEqual(smoke_report_violations(report), [])
+                self.assertEqual(
+                    smoke_problems(report, Scenario.REMOTE, SMOKE_EXITS[status], PINS),
+                    [],
+                )
+
+    def test_smoke_is_not_run_unless_requested(self) -> None:
+        result = self.run_all()
+        self.assertTrue(result.passed)
+        self.assertIsNone(result.smoke)
+        self.assertIs(result.smoke_outcome, SmokeOutcome.NOT_REQUESTED)
+        self.assertEqual(len(self.calls()), 2)
+        self.assertEqual(
+            [item.classification for item in result.coverage],
+            [CoverageClass.CHECKOUT_ONLY, CoverageClass.CHECKOUT_ONLY],
+        )
+
+    def test_passed_smoke_gives_core_runtime_coverage(self) -> None:
+        announced: list[Scenario] = []
+        cmake = self.base / "bin" / "cmake"
+        result = self.run_all(
+            core_smoke=Scenario.REMOTE, cmake=cmake, announce_smoke=announced.append
+        )
+        self.assertTrue(result.passed, result.problems)
+        self.assertEqual(announced, [Scenario.REMOTE])
+        assert result.smoke is not None
+        self.assertIs(result.smoke.outcome, SmokeOutcome.PASSED)
+        self.assertEqual(
+            result.smoke.report_path, self.output / "core-smoke" / "report.json"
+        )
+        self.assertIsNotNone(result.smoke.duration)
+        self.assertIsNotNone(result.duration)
+        self.assertEqual(
+            [item.classification for item in result.coverage],
+            [CoverageClass.CHECKOUT_ONLY, CoverageClass.RUNTIME],
+        )
+        # The smoke runs last, with its own output directory and CMake.
+        last = self.calls()[-1]
+        self.assertEqual(last[0], "remote")
+        self.assertEqual(
+            last[last.index("--output") + 1], str(self.output / "core-smoke")
+        )
+        self.assertEqual(last[last.index("--cmake") + 1], str(cmake))
+
+    def test_smoke_runs_after_failed_scenarios(self) -> None:
+        self.behave(sibling=failed(Scenario.SIBLING), remote=(0, None))
+        result = self.run_all(core_smoke=Scenario.SIBLING)
+        self.assertFalse(result.passed)
+        self.assertEqual(len(self.calls()), 3)
+        self.assertIs(result.smoke_outcome, SmokeOutcome.REJECTED)
+        assert result.smoke is not None
+        # The fake smoke reports the remote scenario.
+        self.assertIn(
+            "records the 'remote' scenario, not 'sibling'", result.smoke.problems
+        )
+
+    def test_unsuccessful_smoke_fails_the_run_without_runtime_coverage(self) -> None:
+        for status, outcome in (
+            ("failed", SmokeOutcome.FAILED),
+            ("unavailable", SmokeOutcome.UNAVAILABLE),
+        ):
+            with self.subTest(status=status):
+                self.behave(
+                    sibling=passed(Scenario.SIBLING),
+                    remote=passed(Scenario.REMOTE),
+                    smoke=smoke(status),
+                )
+                result = self.run_all(core_smoke=Scenario.REMOTE)
+                self.assertFalse(result.passed)
+                self.assertIs(result.smoke_outcome, outcome)
+                self.assertEqual(result.problems, ())
+                self.assertEqual(
+                    [item.classification for item in result.coverage],
+                    [CoverageClass.CHECKOUT_ONLY, CoverageClass.CHECKOUT_ONLY],
+                )
+
+    def test_missing_smoke_report_is_rejected(self) -> None:
+        for status in (0, 1, 3):
+            with self.subTest(status=status):
+                self.behave(smoke=(status, None))
+                result = self.smoke_result()
+                self.assertIs(result.outcome, SmokeOutcome.REJECTED)
+                self.assertEqual(
+                    result.problems,
+                    (f"no report was written; the smoke exited with status {status}",),
+                )
+
+    def test_an_earlier_smoke_report_is_removed_before_the_smoke(self) -> None:
+        path = self.output / "core-smoke" / "report.json"
+        path.parent.mkdir(parents=True)
+        write_text(path, json.dumps(make_smoke_report()))
+        self.behave(smoke=(0, None))
+        result = self.smoke_result()
+        self.assertIs(result.outcome, SmokeOutcome.REJECTED)
+        self.assertFalse(path.exists())
+
+    def test_an_earlier_smoke_report_that_cannot_be_removed_stops_the_smoke(
+        self,
+    ) -> None:
+        (self.output / "core-smoke" / "report.json").mkdir(parents=True)
+        result = self.smoke_result()
+        self.assertIs(result.outcome, SmokeOutcome.REJECTED)
+        self.assertIsNone(result.returncode)
+        self.assertEqual(
+            len(result.problems), 1, "the report of an earlier run cannot be removed"
+        )
+        self.assertIn("the smoke was not run", result.problems[0])
+        self.assertEqual(self.calls(), [])
+
+    def test_unreadable_smoke_report_is_rejected(self) -> None:
+        self.behave(smoke=(0, "{"))
+        result = self.smoke_result()
+        self.assertEqual(
+            result.problems,
+            ("the report is not UTF-8 encoded JSON; the smoke exited with status 0",),
+        )
+
+    def test_smoke_of_another_workspace_revision_is_stale(self) -> None:
+        self.behave(
+            sibling=passed(Scenario.SIBLING),
+            remote=passed(Scenario.REMOTE),
+            smoke=smoke(workspace_revision=OTHER_REVISION),
+        )
+        result = self.run_all(core_smoke=Scenario.REMOTE)
+        self.assertFalse(result.passed)
+        self.assertEqual(
+            result.problems,
+            (
+                f"the Core smoke records the workspace revision {OTHER_REVISION}, "
+                f"but the scenarios record {WORKSPACE_REVISION}",
+            ),
+        )
+
+
+class SmokeProblemsTest(unittest.TestCase):
+    def problems(
+        self,
+        report: dict[str, Any],
+        status: int | None = None,
+        pins: Any = PINS,
+    ) -> list[str]:
+        if status is None:
+            status = SMOKE_EXITS[report["status"]]
+        return smoke_problems(report, Scenario.REMOTE, status, pins)
+
+    def test_other_formats_and_versions_are_rejected(self) -> None:
+        for change in (
+            {"schema": "opentlv-integration-provenance"},
+            {"schema_version": 2},
+            {"schema_version": True},
+            {"schema_version": "1"},
+        ):
+            with self.subTest(change=change):
+                report = {**make_smoke_report(), **change}
+                self.assertEqual(
+                    self.problems(report),
+                    ["is not an opentlv-core-smoke report of version 1"],
+                )
+        self.assertEqual(
+            self.problems(make_report("remote"), status=0),
+            ["is not an opentlv-core-smoke report of version 1"],
+        )
+
+    def test_malformed_reports_are_rejected(self) -> None:
+        def change(path: tuple[object, ...], value: object) -> dict[str, Any]:
+            report = make_smoke_report()
+            target: Any = report
+            for key in path[:-1]:
+                target = target[key]
+            if value is KeyError:
+                del target[path[-1]]
+            else:
+                target[path[-1]] = value
+            return report
+
+        for path, value, expected in (
+            (("status",), None, "status is not a string"),
+            (("scenario",), 1, "scenario is not a string"),
+            (("workspace",), [], "workspace is not an object"),
+            (("workspace", "revision"), "HEAD", "workspace.revision"),
+            (("repository",), "opentlv", "repository is not an object"),
+            (("repository", "checks", "origin"), "skipped", "repository.checks"),
+            (("repository", "actual", "revision"), "HEAD", "repository.actual"),
+            (("steps",), [], "steps is not a list of the 7 steps"),
+            (("steps", 0, "name"), "build", "steps[0] is not the configure step"),
+            (("steps", 1, "outcome"), "ok", "steps[1].outcome"),
+            (("steps", 2, "exit_status"), "0", "steps[2].exit_status"),
+            (("steps", 2, "exit_status"), True, "steps[2].exit_status"),
+            (("source_unchanged",), "yes", "source_unchanged"),
+            (("source_unchanged",), KeyError, "source_unchanged"),
+            (("problems",), {}, "problems is not a list"),
+            (("problems",), [{"message": "x"}], "problems[0] is not a source"),
+        ):
+            with self.subTest(path=path, value=value):
+                problems = self.problems(change(path, value), status=0)
+                self.assertEqual(len(problems), 1, problems)
+                self.assertTrue(problems[0].startswith("is malformed: "), problems)
+                self.assertIn(expected, problems[0])
+
+    def test_exit_status_must_match_the_report(self) -> None:
+        for status, report, expected in (
+            (0, "failed", "says failed, but the smoke exited with status 0"),
+            (1, "passed", "says passed, but the smoke exited with status 1"),
+            (3, "failed", "says failed, but the smoke exited with status 3"),
+            (0, "unavailable", "says unavailable, but the smoke exited with status 0"),
+            (1, "unavailable", "says unavailable, but the smoke exited with status 1"),
+            (2, "failed", "the smoke exited with the unexpected status 2"),
+            (-9, "failed", "the smoke exited with the unexpected status -9"),
+        ):
+            with self.subTest(status=status, report=report):
+                self.assertIn(
+                    expected,
+                    self.problems(make_smoke_report(status=report), status=status),
+                )
+
+    def test_report_of_another_scenario_is_rejected(self) -> None:
+        self.assertEqual(
+            self.problems(make_smoke_report("sibling")),
+            ["records the 'sibling' scenario, not 'remote'"],
+        )
+
+    def test_unknown_status_is_rejected(self) -> None:
+        report = make_smoke_report(status="failed")
+        report["status"] = "skipped"
+        self.assertEqual(
+            self.problems(report, status=1),
+            [
+                "says skipped, but the smoke exited with status 1",
+                "has the unknown status 'skipped'",
+            ],
+        )
+
+    def test_passed_report_must_show_verified_evidence_and_every_step(self) -> None:
+        def passed_report(change: Any) -> dict[str, Any]:
+            report = make_smoke_report()
+            change(report)
+            return report
+
+        for change, expected in (
+            (
+                lambda r: r["workspace"].update(status="failed"),
+                "says passed, but the workspace is failed",
+            ),
+            (
+                lambda r: r["workspace"].update(revision=None),
+                "says passed, but records no workspace revision",
+            ),
+            (
+                lambda r: r["workspace"]["checks"].update(revision="not-run"),
+                "says passed, but the revision check of the workspace is not-run",
+            ),
+            (
+                lambda r: r.update(repository=None),
+                "says passed, but records no Core checkout",
+            ),
+            (
+                lambda r: r["repository"].update(status="failed"),
+                "says passed, but opentlv is failed",
+            ),
+            (
+                lambda r: r["repository"]["actual"].update(revision=OTHER_REVISION),
+                "says passed, but the actual repository or revision of opentlv is "
+                "not the pinned one",
+            ),
+            (
+                lambda r: r["steps"][6].update(outcome="not-run"),
+                "says passed, but the examples-output step is not-run",
+            ),
+            (
+                lambda r: r.update(source_unchanged=False),
+                "says passed, but does not record the Core checkout as unchanged",
+            ),
+            (
+                lambda r: r["problems"].append(
+                    {"source": "core smoke", "location": None, "message": "x"}
+                ),
+                "says passed, but lists 1 problem(s)",
+            ),
+        ):
+            with self.subTest(expected=expected):
+                self.assertIn(expected, self.problems(passed_report(change), status=0))
+
+    def test_unavailable_report_must_show_verified_evidence_and_no_step(self) -> None:
+        def unavailable(change: Any) -> dict[str, Any]:
+            report = make_smoke_report(status="unavailable")
+            change(report)
+            return report
+
+        for change, expected in (
+            (
+                lambda r: r["repository"].update(status="not-checked"),
+                "says unavailable, but opentlv is not-checked",
+            ),
+            (
+                lambda r: r["steps"][0].update(outcome="passed"),
+                "says unavailable, but ran configure",
+            ),
+            (
+                lambda r: r.update(source_unchanged=True),
+                "says unavailable, but records whether the Core checkout changed",
+            ),
+            (
+                lambda r: r["problems"].append(
+                    {"source": "host checkout", "location": None, "message": "x"}
+                ),
+                "says unavailable, but does not list the unusable CMake as its "
+                "only problem",
+            ),
+            (
+                lambda r: r.update(problems=[]),
+                "says unavailable, but does not list the unusable CMake as its "
+                "only problem",
+            ),
+        ):
+            with self.subTest(expected=expected):
+                self.assertIn(expected, self.problems(unavailable(change), status=3))
+
+    def test_failed_report_must_list_a_problem(self) -> None:
+        report = make_smoke_report(status="failed")
+        report["problems"] = []
+        self.assertEqual(self.problems(report), ["says failed, but lists no problem"])
+        # A failed smoke may record neither a workspace revision nor Core.
+        report = make_smoke_report(status="failed", workspace_revision=None)
+        report["repository"] = None
+        self.assertEqual(self.problems(report), [])
+
+    def test_core_checkout_must_be_the_core_pin(self) -> None:
+        for pin in (
+            ("opentlv", "github.com/OpenTLV/opentlv", OTHER_REVISION),
+            ("core", "github.com/OpenTLV/opentlv", PINS[1][2]),
+            ("opentlv", "github.com/Fork/opentlv", PINS[1][2]),
+        ):
+            for status in ("passed", "failed", "unavailable"):
+                with self.subTest(pin=pin, status=status):
+                    self.assertIn(
+                        "expects another Core repository or revision than "
+                        "integration.toml",
+                        self.problems(make_smoke_report(status=status, pin=pin)),
+                    )
+
+    def test_manifest_without_core_accepts_no_core_checkout(self) -> None:
+        self.assertEqual(
+            self.problems(make_smoke_report(status="failed"), pins=PINS[:1]),
+            [
+                "builds github.com/OpenTLV/opentlv, but integration.toml pins no "
+                "github.com/OpenTLV/opentlv"
+            ],
+        )
+
+    def test_unknown_pins_reject_passed_and_unavailable_reports_only(self) -> None:
+        for status in ("passed", "unavailable"):
+            with self.subTest(status=status):
+                self.assertEqual(
+                    self.problems(make_smoke_report(status=status), pins=None),
+                    [
+                        f"says {status}, but the pinned repositories of the host "
+                        "checkout cannot be resolved"
+                    ],
+                )
+        self.assertEqual(
+            self.problems(make_smoke_report(status="failed"), pins=None), []
+        )
+
+    def test_outcome_follows_the_report_and_evidence(self) -> None:
+        path = Path("report.json")
+        for status in ("passed", "failed", "unavailable"):
+            report = make_smoke_report(status=status)
+            result = SmokeResult(Scenario.REMOTE, path, SMOKE_EXITS[status], report)
+            self.assertEqual(result.outcome.value, status)
+        report = make_smoke_report()
+        self.assertIs(
+            SmokeResult(Scenario.REMOTE, path, 0, report, ("bad",)).outcome,
+            SmokeOutcome.REJECTED,
+        )
+        self.assertIs(
+            SmokeResult(Scenario.REMOTE, path, 0, None).outcome, SmokeOutcome.REJECTED
+        )
+
+
+class CompareSmokeTest(unittest.TestCase):
+    def scenario(
+        self, scenario: Scenario, revision: str | None, *problems: str
+    ) -> ScenarioResult:
+        report = make_report(scenario.value, workspace_revision=revision)
+        return ScenarioResult(scenario, Path("r.json"), 0, report, problems)
+
+    def smoke_result(self, revision: str | None, *problems: str) -> SmokeResult:
+        report = make_smoke_report(status="failed", workspace_revision=revision)
+        return SmokeResult(Scenario.REMOTE, Path("s.json"), 1, report, problems)
+
+    def test_matching_revisions_agree(self) -> None:
+        scenarios = [self.scenario(item, WORKSPACE_REVISION) for item in SCENARIOS]
+        self.assertEqual(
+            compare_smoke(scenarios, self.smoke_result(WORKSPACE_REVISION)), []
+        )
+        self.assertEqual(compare_smoke(scenarios, None), [])
+
+    def test_another_revision_is_a_problem(self) -> None:
+        scenarios = [self.scenario(item, WORKSPACE_REVISION) for item in SCENARIOS]
+        self.assertEqual(
+            compare_smoke(scenarios, self.smoke_result(None)),
+            [
+                "the Core smoke records the workspace revision none, but the "
+                f"scenarios record {WORKSPACE_REVISION}"
+            ],
+        )
+
+    def test_rejected_evidence_is_not_compared(self) -> None:
+        scenarios = [
+            self.scenario(Scenario.SIBLING, OTHER_REVISION, "bad"),
+            self.scenario(Scenario.REMOTE, OTHER_REVISION, "bad"),
+        ]
+        self.assertEqual(
+            compare_smoke(scenarios, self.smoke_result(WORKSPACE_REVISION)), []
+        )
+        accepted = [self.scenario(item, OTHER_REVISION) for item in SCENARIOS]
+        self.assertEqual(
+            compare_smoke(accepted, self.smoke_result(WORKSPACE_REVISION, "bad")), []
+        )
+
+    def test_passed_result_needs_a_passed_smoke(self) -> None:
+        scenarios = tuple(
+            ScenarioResult(item, Path("r.json"), 0, make_report(item.value))
+            for item in SCENARIOS
+        )
+        coverage, _ = repository_coverage(PINS, scenarios)
+        self.assertTrue(FullResult(scenarios, (), coverage).passed)
+        for status in ("failed", "unavailable"):
+            smoke_result = SmokeResult(
+                Scenario.REMOTE,
+                Path("s.json"),
+                SMOKE_EXITS[status],
+                make_smoke_report(status=status),
+            )
+            with self.subTest(status=status):
+                self.assertFalse(
+                    FullResult(scenarios, (), coverage, smoke_result).passed
+                )
 
 
 if __name__ == "__main__":
