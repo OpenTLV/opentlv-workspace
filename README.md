@@ -14,7 +14,8 @@ revisions. `scripts/bootstrap.py` clones the managed repositories that
 are missing, and `scripts/check_integration.py` verifies the checkouts at
 the pinned revisions and writes a provenance report.
 `scripts/run_full_integration.py` runs that check for both checkout
-scenarios and fails unless both pass with consistent reports.
+scenarios, fails unless both pass with consistent reports, and states the
+coverage of each repository.
 `scripts/run_core_smoke.py` builds, installs, and runs the examples of the
 pinned Core revision with the commands that its README documents.
 

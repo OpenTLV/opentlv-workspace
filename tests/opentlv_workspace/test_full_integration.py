@@ -15,9 +15,11 @@ from typing import Any
 from unittest import mock
 
 from opentlv_workspace import full_integration
+from opentlv_workspace.coverage import RuntimeContract
 from opentlv_workspace.full_integration import (
     SCENARIOS,
     FullResult,
+    RepositoryCoverage,
     ScenarioOutcome,
     ScenarioResult,
     check_command,
@@ -25,6 +27,7 @@ from opentlv_workspace.full_integration import (
     read_pins,
     read_report,
     report_problems,
+    repository_coverage,
     run_full_integration,
     run_scenario,
 )
@@ -218,6 +221,13 @@ class RunFullIntegrationTest(FakeCheckTest):
         for item in result.scenarios:
             self.assertEqual(item.report_path, self.output / f"{item.scenario}.json")
             self.assertEqual(item.report, make_report(item.scenario.value))
+        self.assertEqual(
+            result.coverage,
+            (
+                RepositoryCoverage(*PINS[0], RuntimeContract.NONE, SCENARIOS),
+                RepositoryCoverage(*PINS[1], RuntimeContract.CORE_SMOKE, SCENARIOS),
+            ),
+        )
 
     def test_runs_the_check_once_per_scenario_with_the_options(self) -> None:
         git = self.base / "bin" / "git"
@@ -763,6 +773,134 @@ class CompareScenariosTest(unittest.TestCase):
                 "the scenarios record different workspace revisions (sibling none, "
                 f"remote {WORKSPACE_REVISION})"
             ],
+        )
+
+
+class RepositoryCoverageTest(FakeCheckTest):
+    def result(
+        self, scenario: Scenario, report: dict[str, Any] | None, *problems: str
+    ) -> ScenarioResult:
+        return ScenarioResult(scenario, Path(f"{scenario}.json"), 0, report, problems)
+
+    def verified(self, result: FullResult) -> dict[str, tuple[Scenario, ...]]:
+        return {item.directory: item.verified for item in result.coverage}
+
+    def test_community_checkout_failure_blocks_full_integration(self) -> None:
+        # The community repository is the first pin; fail it in the sibling
+        # scenario only.
+        report = make_report("sibling", status="failed", pins=PINS[:1])
+        core = make_report("sibling", pins=PINS[1:])["repositories"]
+        report["repositories"].extend(core)
+        self.behave(sibling=(1, report), remote=passed(Scenario.REMOTE))
+        result = self.run_all()
+        self.assertFalse(result.passed)
+        self.assertEqual(
+            self.verified(result),
+            {".github": (Scenario.REMOTE,), "opentlv": SCENARIOS},
+        )
+        self.assertEqual(report_violations(report), [])
+        community = result.coverage[0]
+        self.assertFalse(community.complete)
+        self.assertEqual(
+            community.summary,
+            "checkout-only, verified in remote only, not in sibling; no runtime "
+            "contract, so nothing from it is ever run",
+        )
+
+    def test_failed_scenario_verifies_only_the_checkouts_it_passed(self) -> None:
+        # The fixture fails the last pin, the Core repository.
+        self.behave(sibling=passed(Scenario.SIBLING), remote=failed(Scenario.REMOTE))
+        result = self.run_all()
+        self.assertFalse(result.passed)
+        self.assertEqual(
+            self.verified(result),
+            {".github": SCENARIOS, "opentlv": (Scenario.SIBLING,)},
+        )
+
+    def test_rejected_evidence_verifies_nothing(self) -> None:
+        self.behave(sibling=(0, None), remote=(0, None))
+        result = self.run_all()
+        self.assertFalse(result.passed)
+        self.assertEqual(self.verified(result), {".github": (), "opentlv": ()})
+        self.assertEqual(
+            result.coverage[0].summary,
+            "checkout-only, verified in no scenario; no runtime contract, so "
+            "nothing from it is ever run",
+        )
+
+    def test_unresolved_pins_have_no_coverage(self) -> None:
+        self.assertEqual(repository_coverage(None, []), ((), []))
+        pins = [dict(item) for item in VALID_PINS]
+        pins[0]["revision"] = "main"
+        write_text(self.root / "integration.toml", manifest_text(pins))
+        result = self.run_all()
+        self.assertFalse(result.passed)
+        self.assertEqual(result.coverage, ())
+
+    def test_unclassified_repository_fails_closed(self) -> None:
+        pins = (*PINS, ("other", "github.com/OpenTLV/other", "4" * 40))
+        results = [
+            self.result(scenario, make_report(scenario.value, pins=pins))
+            for scenario in SCENARIOS
+        ]
+        coverage, problems = repository_coverage(pins, results)
+        self.assertEqual(
+            problems,
+            [
+                "github.com/OpenTLV/other has no runtime contract in "
+                "scripts/opentlv_workspace/coverage.py, so its coverage cannot be "
+                "stated; classify it in the pull request that adds it to "
+                "repositories.toml"
+            ],
+        )
+        other = coverage[2]
+        self.assertIsNone(other.contract)
+        self.assertEqual(other.verified, SCENARIOS)
+        self.assertFalse(other.complete)
+        self.assertEqual(
+            other.summary,
+            "checkout-only, verified in sibling and remote; no known runtime contract",
+        )
+        # Even without the problem, the result cannot pass.
+        self.assertFalse(FullResult(tuple(results), (), coverage).passed)
+
+    def test_only_a_verified_entry_at_the_pin_counts(self) -> None:
+        # A failed report is accepted as evidence, but an entry that claims
+        # verified without the pinned revision or every check is not.
+        tampered = []
+        for change in (
+            lambda entry: entry["actual"].update(revision=OTHER_REVISION),
+            lambda entry: entry["actual"].update(repository="github.com/Fork/.github"),
+            lambda entry: entry["checks"].update(origin="not-run"),
+            lambda entry: entry.update(status="failed"),
+        ):
+            report = make_report("sibling", status="failed")
+            change(report["repositories"][0])
+            tampered.append(report)
+        for report in tampered:
+            with self.subTest(entry=report["repositories"][0]):
+                coverage, _ = repository_coverage(
+                    PINS, [self.result(Scenario.SIBLING, report)]
+                )
+                self.assertEqual(coverage[0].verified, ())
+
+    def test_passed_result_needs_complete_coverage(self) -> None:
+        result = self.run_all()
+        self.assertTrue(result.passed)
+        self.assertFalse(FullResult(result.scenarios, (), ()).passed)
+        partial = RepositoryCoverage(
+            *PINS[0], RuntimeContract.NONE, (Scenario.SIBLING,)
+        )
+        self.assertFalse(
+            FullResult(result.scenarios, (), (partial, result.coverage[1])).passed
+        )
+
+    def test_core_summary_never_claims_runtime_coverage(self) -> None:
+        core = RepositoryCoverage(*PINS[1], RuntimeContract.CORE_SMOKE, SCENARIOS)
+        self.assertEqual(
+            core.summary,
+            "checkout-only, verified in sibling and remote; runtime coverage only "
+            "from a passed Core smoke, which full integration does not run",
         )
 
 

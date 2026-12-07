@@ -20,6 +20,13 @@ inventory and manifest pin, read before the first scenario runs, so two
 reports that miss the same repository cannot pass by agreeing. The reports
 of both scenarios must also record the same workspace revision.
 
+Full integration runs nothing from a managed repository, so its coverage
+of every pinned repository is checkout provenance only. The result states
+it for each repository, with the scenarios that verified the checkout and
+the runtime contract of :mod:`opentlv_workspace.coverage`. A pinned
+repository without a known contract fails the run, so checkout-only
+coverage is never mistaken for runtime coverage.
+
 The orchestration changes no checkout. It removes and expects only the
 reports in its output directory; the check that it runs only inspects the
 sibling checkouts, and removes the temporary checkouts of the remote
@@ -38,6 +45,11 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
+from opentlv_workspace.coverage import (
+    COVERAGE_SOURCE,
+    RuntimeContract,
+    runtime_contract,
+)
 from opentlv_workspace.inventory import INVENTORY_FILE, read_inventory
 from opentlv_workspace.manifest import MANIFEST_FILE, read_manifest
 from opentlv_workspace.provenance import (
@@ -111,21 +123,79 @@ class ScenarioResult:
 
 
 @dataclass(frozen=True)
+class RepositoryCoverage:
+    """What full integration established about one pinned repository.
+
+    Full integration runs nothing from a checkout, so its coverage of every
+    repository is checkout provenance only. ``verified`` lists, in scenario
+    order, the scenarios whose accepted report verified the checkout at
+    the pinned commit. ``contract`` is the runtime contract of the
+    repository, or ``None`` if it is not classified.
+    """
+
+    directory: str
+    repository: str
+    revision: str
+    contract: RuntimeContract | None
+    verified: tuple[Scenario, ...]
+
+    @property
+    def complete(self) -> bool:
+        """Whether every scenario verified the checkout of a known contract."""
+        return self.contract is not None and self.verified == SCENARIOS
+
+    @property
+    def summary(self) -> str:
+        """Describe the coverage of the repository in one line."""
+        if self.verified == SCENARIOS:
+            verified = " and ".join(scenario.value for scenario in SCENARIOS)
+        elif self.verified:
+            missing = [item for item in SCENARIOS if item not in self.verified]
+            verified = (
+                f"{' and '.join(item.value for item in self.verified)} only, "
+                f"not in {' and '.join(item.value for item in missing)}"
+            )
+        else:
+            verified = "no scenario"
+        if self.contract is RuntimeContract.NONE:
+            runtime = "no runtime contract, so nothing from it is ever run"
+        elif self.contract is RuntimeContract.CORE_SMOKE:
+            runtime = (
+                "runtime coverage only from a passed Core smoke, which full "
+                "integration does not run"
+            )
+        else:
+            runtime = "no known runtime contract"
+        return f"checkout-only, verified in {verified}; {runtime}"
+
+
+@dataclass(frozen=True)
 class FullResult:
-    """The results of every scenario and the problems found across them."""
+    """The results of every scenario and the problems found across them.
+
+    ``coverage`` holds one entry per pinned repository, in inventory order,
+    and is empty if the pins cannot be resolved.
+    """
 
     scenarios: tuple[ScenarioResult, ...]
     problems: tuple[str, ...]
+    coverage: tuple[RepositoryCoverage, ...] = ()
 
     @property
     def passed(self) -> bool:
-        """Whether every scenario ran and passed, and their reports agree."""
+        """Whether every scenario ran and passed, and their reports agree.
+
+        Every pinned repository must also have a known runtime contract and
+        a checkout that both scenarios verified.
+        """
         return (
             not self.problems
             and tuple(result.scenario for result in self.scenarios) == SCENARIOS
             and all(
                 result.outcome is ScenarioOutcome.PASSED for result in self.scenarios
             )
+            and bool(self.coverage)
+            and all(item.complete for item in self.coverage)
         )
 
 
@@ -198,7 +268,9 @@ def run_full_integration(
             )
         )
     problems.extend(compare_scenarios(results))
-    return FullResult(tuple(results), tuple(problems))
+    coverage, unclassified = repository_coverage(pins, results)
+    problems.extend(unclassified)
+    return FullResult(tuple(results), tuple(problems), coverage)
 
 
 def read_pins(root: Path) -> tuple[Pins | None, list[str]]:
@@ -389,6 +461,62 @@ def compare_scenarios(results: Sequence[ScenarioResult]) -> list[str]:
             "the scenarios record different pinned repositories or revisions"
         )
     return problems
+
+
+def repository_coverage(
+    pins: Pins | None, results: Sequence[ScenarioResult]
+) -> tuple[tuple[RepositoryCoverage, ...], list[str]]:
+    """Return the coverage of each of ``pins`` and the unclassified ones.
+
+    A scenario counts as verifying a checkout only if its report was
+    accepted and its entry for the repository is verified, with every check
+    passed and the pinned repository and revision found. A repository
+    without a known runtime contract is a problem, because its coverage
+    cannot be stated. With ``None``, the pins are unknown and the result
+    is empty.
+    """
+    if pins is None:
+        return (), []
+    accepted = [
+        result
+        for result in results
+        if result.report is not None and not result.problems
+    ]
+    coverage = []
+    problems = []
+    for directory, repository, revision in pins:
+        contract = runtime_contract(repository)
+        if contract is None:
+            problems.append(
+                f"{repository} has no runtime contract in {COVERAGE_SOURCE}, so "
+                "its coverage cannot be stated; classify it in the pull request "
+                f"that adds it to {INVENTORY_FILE}"
+            )
+        verified = tuple(
+            result.scenario
+            for result in accepted
+            if result.report is not None
+            and _verifies(result.report, directory, repository, revision)
+        )
+        coverage.append(
+            RepositoryCoverage(directory, repository, revision, contract, verified)
+        )
+    return tuple(coverage), problems
+
+
+def _verifies(
+    report: dict[str, Any], directory: str, repository: str, revision: str
+) -> bool:
+    """Return whether ``report`` verified the pinned checkout of ``directory``."""
+    pinned = {"repository": repository, "revision": revision}
+    return any(
+        entry["directory"] == directory
+        and entry["status"] == EvidenceStatus.VERIFIED
+        and entry["expected"] == pinned
+        and entry["actual"] == pinned
+        and all(outcome == Outcome.PASSED for outcome in entry["checks"].values())
+        for entry in report["repositories"]
+    )
 
 
 def _passed_problems(report: dict[str, Any]) -> list[str]:

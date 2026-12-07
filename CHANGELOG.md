@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `scripts/run_full_integration.py` now states the coverage of each pinned repository. The community repository `github.com/OpenTLV/.github` is verified as checkout provenance only and nothing from it is ever run, Core gets runtime coverage only from a passed Core smoke, and a repository without a known runtime contract fails the run. (#73)
 - Added `scripts/run_core_smoke.py`, which builds and installs the pinned Core revision, builds its examples against the installed package, and checks their documented output, using only the commands that the Core README documents. It writes a report that never counts a smoke without CMake as passed, and it never changes the Core checkout. (#72)
 - Added `scripts/run_full_integration.py`, which checks the sibling and the remote pinned integration scenarios in one run and keeps a provenance report for each. It fails unless both scenarios pass, and also when a report is missing, stale, or incomplete, or contradicts its own checks, its exit status, the manifest, or the other scenario. (#71)
 - Documented the platform limitations of pinned integration and recorded a passing run of the hosted test matrix. Every provenance report in the tests is now checked against its documented format. (#65)

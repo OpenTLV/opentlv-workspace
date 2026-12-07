@@ -155,6 +155,16 @@ class RunFullIntegrationScriptTest(unittest.TestCase):
                 stdout,
             )
         self.assertIn(
+            "Coverage: checkout provenance only; nothing from a checkout was run\n"
+            "  .github (github.com/OpenTLV/.github): checkout-only, verified in "
+            "sibling and remote; no runtime contract, so nothing from it is ever "
+            "run\n"
+            "  opentlv (github.com/OpenTLV/opentlv): checkout-only, verified in "
+            "sibling and remote; runtime coverage only from a passed Core smoke, "
+            "which full integration does not run\n",
+            stdout,
+        )
+        self.assertIn(
             f"Full integration passed: both scenarios passed. Reports: {self.output}",
             stdout,
         )
@@ -267,6 +277,10 @@ class RunFullIntegrationScriptTest(unittest.TestCase):
             "pass: integration.toml: ",
             result.stderr,
         )
+        self.assertIn(
+            "Coverage: unknown, because the pinned repositories cannot be resolved",
+            result.stdout,
+        )
 
     def test_report_that_cannot_be_written_rejects_the_scenario(self) -> None:
         self.workspace.make_siblings()
@@ -317,6 +331,179 @@ class RunFullIntegrationScriptTest(unittest.TestCase):
         result, reports = self.full()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(reports["sibling"]["status"], "passed")
+
+    def community_entry(self, report: dict[str, Any]) -> dict[str, Any]:
+        (entry,) = [
+            item for item in report["repositories"] if item["directory"] == ".github"
+        ]
+        return entry
+
+    def assert_community_blocks(
+        self,
+        before: dict[Path, dict[str, bytes | None]],
+        failed_check: str,
+        actual: dict[str, str],
+        message: str,
+    ) -> None:
+        """Run full integration and check that the community checkout fails it.
+
+        Only the sibling community checkout differs from its pin, so the
+        remote scenario passes, and Core is verified in both.
+        """
+        result, reports = self.full()
+        self.assertEqual(result.returncode, 1)
+        self.unchanged(before)
+        self.assertEqual(reports["sibling"]["status"], "failed")
+        self.assertEqual(reports["remote"]["status"], "passed")
+        entry = self.community_entry(reports["sibling"])
+        self.assertEqual(entry["status"], "failed")
+        self.assertEqual(entry["checks"][failed_check], "failed")
+        for key, value in actual.items():
+            self.assertEqual(entry["actual"][key], value)
+        self.assertEqual(
+            self.community_entry(reports["remote"])["actual"],
+            entry["expected"],
+        )
+        for item in reports["sibling"]["repositories"]:
+            if item["directory"] != ".github":
+                self.assertEqual(item["status"], "verified")
+        sibling = self.workspace.parent / ".github"
+        self.assertIn(
+            f"error: github.com/OpenTLV/.github: {sibling}: {message}", result.stderr
+        )
+        self.assertIn(
+            "  .github (github.com/OpenTLV/.github): checkout-only, verified in "
+            "remote only, not in sibling; no runtime contract, so nothing from it "
+            "is ever run\n",
+            result.stdout,
+        )
+        self.assertIn("Full integration failed: 1 of 2 scenarios", result.stderr)
+
+    def test_community_checkout_of_another_repository_fails(self) -> None:
+        paths = self.workspace.make_siblings()
+        run_git(
+            "remote",
+            "set-url",
+            "origin",
+            "git@github.com:Fork/.github.git",
+            cwd=paths[".github"],
+        )
+        self.assert_community_blocks(
+            self.protected(),
+            "origin",
+            {"repository": "github.com/Fork/.github"},
+            "has the remote 'origin' git@github.com:Fork/.github.git, which "
+            "identifies github.com/Fork/.github, not github.com/OpenTLV/.github",
+        )
+
+    def test_community_checkout_at_another_commit_fails(self) -> None:
+        paths = self.workspace.make_siblings()
+        write_text(paths[".github"] / "newer.txt", "newer\n")
+        newer = commit_all(paths[".github"], "Add a newer commit")
+        self.assert_community_blocks(
+            self.protected(),
+            "revision",
+            {"repository": "github.com/OpenTLV/.github", "revision": newer},
+            f"is at {newer}, not at the pinned commit "
+            f"{self.workspace.revisions['.github']}",
+        )
+
+    def test_dirty_community_checkout_fails(self) -> None:
+        paths = self.workspace.make_siblings()
+        write_text(paths[".github"] / "scratch.txt", "scratch\n")
+        self.assert_community_blocks(
+            self.protected(),
+            "clean-work-tree",
+            {
+                "repository": "github.com/OpenTLV/.github",
+                "revision": self.workspace.revisions[".github"],
+            },
+            "has uncommitted changes: 1 untracked path, such as 'scratch.txt'",
+        )
+
+    def test_community_content_is_never_run(self) -> None:
+        # Pin a community commit whose scripts, workflow, build files, and
+        # hooks would each append to the marker if anything ran them.
+        marker = self.base / "community-ran"
+        shell = f'#!/bin/sh\necho "$0" >> "{marker.as_posix()}"\n'
+        files = {
+            ".github/workflows/smoke.yml": (
+                "on: workflow_dispatch\njobs:\n  smoke:\n    runs-on: ubuntu-latest\n"
+                "    steps:\n      - run: sh scripts/smoke.sh\n"
+            ),
+            "scripts/smoke.sh": shell,
+            "scripts/smoke.py": (
+                f"with open({str(marker)!r}, 'a') as log:\n"
+                "    log.write('smoke.py\\n')\n"
+            ),
+            "CMakeLists.txt": (
+                f'file(APPEND "{marker.as_posix()}" "CMakeLists.txt\\n")\n'
+            ),
+            "Makefile": "all:\n\tsh scripts/smoke.sh\n",
+            "hooks/fsmonitor": shell,
+            "hooks/post-checkout": shell,
+            "hooks/post-index-change": shell,
+            "hooks/reference-transaction": shell,
+        }
+        source = self.workspace.sources[".github"]
+        for name, text in files.items():
+            (source / name).parent.mkdir(parents=True, exist_ok=True)
+            write_text(source / name, text)
+        executables = [
+            "scripts/smoke.sh",
+            *(n for n in files if n.startswith("hooks/")),
+        ]
+        for name in executables:
+            (source / name).chmod(0o755)
+        run_git("add", "--chmod=+x", *executables, cwd=source)
+        revision = commit_all(source, "Add runnable community content")
+        bare = self.workspace.remotes / "OpenTLV" / ".github.git"
+        run_git("push", "--quiet", str(bare), "main", cwd=source)
+        pins = [
+            {
+                **{key: item[key] for key in ("host", "owner", "name")},
+                "revision": (
+                    revision
+                    if item["name"] == ".github"
+                    else self.workspace.revisions[item["name"]]
+                ),
+            }
+            for item in VALID_ENTRIES
+        ]
+        write_text(self.host / "integration.toml", manifest_text(pins))
+        commit_all(self.host, "Pin runnable community content")
+
+        # The sibling also points its hooks and file system monitor at the
+        # community content, so any Git command that runs them would too.
+        sibling = self.workspace.make_siblings()[".github"]
+        run_git("config", "core.hooksPath", (sibling / "hooks").as_posix(), cwd=sibling)
+        run_git(
+            "config",
+            "core.fsmonitor",
+            (sibling / "hooks" / "fsmonitor").as_posix(),
+            cwd=sibling,
+        )
+        # An ordinary git status runs them, so the marker would detect it.
+        run_git("status", "--porcelain", cwd=sibling)
+        self.assertTrue(marker.exists())
+        marker.unlink()
+
+        before = self.protected()
+        result, reports = self.full()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(marker.exists(), "community content was run")
+        self.unchanged(before)
+        for report in reports.values():
+            self.assertEqual(
+                self.community_entry(report)["actual"],
+                {"repository": "github.com/OpenTLV/.github", "revision": revision},
+            )
+        self.assertIn(
+            "  .github (github.com/OpenTLV/.github): checkout-only, verified in "
+            "sibling and remote; no runtime contract, so nothing from it is ever "
+            "run\n",
+            result.stdout,
+        )
 
     def test_usage_errors_exit_two(self) -> None:
         for args in (
