@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added `scripts/run_core_smoke.py`, which builds and installs the pinned Core revision, builds its examples against the installed package, and checks their documented output, using only the commands that the Core README documents. It writes a report that never counts a smoke without CMake as passed, and it never changes the Core checkout. (#72)
 - Added `scripts/run_full_integration.py`, which checks the sibling and the remote pinned integration scenarios in one run and keeps a provenance report for each. It fails unless both scenarios pass, and also when a report is missing, stale, or incomplete, or contradicts its own checks, its exit status, the manifest, or the other scenario. (#71)
 - Documented the platform limitations of pinned integration and recorded a passing run of the hosted test matrix. Every provenance report in the tests is now checked against its documented format. (#65)
 - Added `scripts/check_integration.py`, which verifies the checkouts of either pinned integration scenario and writes a JSON provenance report with the workspace revision, the pinned and actual revision of each repository, and the outcome of each check. A run that cannot verify the workspace or a checkout still writes its report and exits with a non-zero status. (#64)
