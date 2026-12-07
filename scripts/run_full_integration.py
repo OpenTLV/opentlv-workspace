@@ -12,12 +12,14 @@ not stop the next one.
 
 The reports are then checked: each must be new, follow the provenance
 report format, and agree with the exit status of its check, and both must
-record the same workspace revision and pins. Existing checkouts are never
+record the same workspace revision and pins. The coverage of each pinned
+repository is printed: checkout provenance only, because nothing from a
+checkout is run, with its runtime contract. Existing checkouts are never
 changed.
 
 Exit status: 0 if both scenarios passed and their evidence was accepted,
-1 if a scenario failed or its evidence is missing or inconsistent, and 2
-for a usage error.
+1 if a scenario failed, its evidence is missing or inconsistent, or a
+pinned repository has no known runtime contract, and 2 for a usage error.
 """
 
 from __future__ import annotations
@@ -101,6 +103,12 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Host checkout: {root}")
     for scenario_result in result.scenarios:
         print(f"  {scenario_result.scenario.value}: {_describe(scenario_result)}")
+    if result.coverage:
+        print("Coverage: checkout provenance only; nothing from a checkout was run")
+        for item in result.coverage:
+            print(f"  {item.directory} ({item.repository}): {item.summary}")
+    else:
+        print("Coverage: unknown, because the pinned repositories cannot be resolved")
     for scenario_result in result.scenarios:
         for problem in scenario_result.problems:
             print(

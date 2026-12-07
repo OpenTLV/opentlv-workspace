@@ -11,8 +11,9 @@ tests exactly these commits, so two runs from the same workspace revision
 use the same component sources. This document defines the file format, the
 rules that validation enforces, how the workspace revision is recorded,
 which checkouts integration uses, the provenance report that records them,
-how full integration checks both scenarios, the Core smoke that builds and
-runs the pinned Core revision, and how pins are reviewed and changed.
+how full integration checks both scenarios and what coverage it gives each
+repository, the Core smoke that builds and runs the pinned Core revision,
+and how pins are reviewed and changed.
 
 The manifest is separate from developer bootstrap. Bootstrap prepares
 checkouts on whatever branch a contributor works on and never reads the
@@ -422,7 +423,8 @@ rejects a version that it does not support.
 `scripts/run_full_integration.py` runs the [check](#running-a-check) of
 both checkout scenarios, sibling first and remote second, and accepts the
 result only if the evidence of both is complete and consistent. It runs
-the existing check and repeats none of its checkout logic. The
+the existing check and repeats none of its checkout logic, and it states
+the [coverage](#coverage) that the run gives each pinned repository. The
 [Core smoke](#core-smoke) runs separately. Combining its report with the
 provenance reports, an aggregated report, and a hosted workflow are not
 part of full integration yet; they belong to [#10].
@@ -522,9 +524,70 @@ with the pins.
 
 | Exit status | Meaning |
 | --- | --- |
-| `0` | Both scenarios passed, their evidence was accepted, and their reports agree. |
-| `1` | A scenario failed, its evidence was rejected, the reports disagree, or the pins cannot be resolved. |
+| `0` | Both scenarios passed, their evidence was accepted, their reports agree, and every pinned repository has a known [runtime contract](#coverage). |
+| `1` | A scenario failed, its evidence was rejected, the reports disagree, the pins cannot be resolved, or a pinned repository has no known runtime contract. |
 | `2` | Usage error. No scenario runs, and no report is written or removed. |
+
+### Coverage
+
+Full integration verifies checkouts and runs nothing from them, so its
+coverage of every pinned repository is checkout provenance only: evidence
+that integration has the reviewed source, never that the source builds or
+works. Runtime coverage comes only from a runtime check that the owner of
+the repository supports. `scripts/opentlv_workspace/coverage.py` records
+the runtime contract of each managed repository:
+
+| Repository | Runtime contract | Coverage |
+| --- | --- | --- |
+| `github.com/OpenTLV/.github` | None | Checkout provenance only, in every run. |
+| `github.com/OpenTLV/opentlv` | The [Core smoke](#core-smoke) | Checkout provenance in full integration. Runtime coverage only from a smoke report that says `"passed"`; the smoke runs separately. |
+
+The community repository, `github.com/OpenTLV/.github`, holds the shared
+community files and workflows of the organization. It contributes verified
+checkout provenance and nothing else:
+
+- Both scenarios verify its checkout like any other, with every
+  [checkout verification](#checkout-verification) check: an `origin` of
+  the canonical repository, `HEAD` at the pinned commit, no hidden
+  changes, and a clean work tree. Its entry in each provenance report
+  records the actual repository and revision and the outcome of each
+  check.
+- A failed check fails its scenario, and so full integration, as for Core.
+  There is no exception for the community repository.
+- Nothing from it runs: no script, workflow, build file, or hook.
+  Verification runs only read-only Git commands that start no hook and no
+  file system monitor, the remote scenario points `core.hooksPath` at a
+  directory that is never created, and the Core smoke selects only the
+  Core checkout. The workflows of the community repository run only in
+  its own CI.
+
+After the outcome of each scenario, the script prints the coverage of
+each pinned repository, in inventory order. For a passing run:
+
+```text
+Coverage: checkout provenance only; nothing from a checkout was run
+  .github (github.com/OpenTLV/.github): checkout-only, verified in sibling and remote; no runtime contract, so nothing from it is ever run
+  opentlv (github.com/OpenTLV/opentlv): checkout-only, verified in sibling and remote; runtime coverage only from a passed Core smoke, which full integration does not run
+```
+
+A scenario counts as verifying a checkout only if its evidence was
+accepted and its report entry for the repository is `"verified"`, with
+every check passed and the pinned repository and revision found. A
+checkout that one scenario did not verify is shown, for example, as
+`verified in remote only, not in sibling`. If the pins cannot be
+resolved, the coverage is reported as unknown.
+
+The coverage fails closed. A pinned repository without a runtime contract
+in `scripts/opentlv_workspace/coverage.py` fails the run, because whether
+it has runtime coverage cannot be stated; classifying a repository is part
+of [changing the inventory](inventory.md#changing-the-inventory). Full
+integration passes only if every pinned repository has a known contract
+and a checkout that both scenarios verified.
+
+The provenance reports are unchanged: they record checkout evidence,
+whatever the contract. Recording the coverage of each repository in a
+JSON report, together with the result of the Core smoke, belongs to the
+aggregated report of [#74].
 
 ### What full integration changes
 
@@ -550,7 +613,8 @@ The smoke is not a test suite. It never runs the unit, integration, ABI,
 fuzz, or benchmark targets of Core, which Core runs in its own CI, and it
 adds no test of its own beyond comparing the documented example output.
 The community repository, `github.com/OpenTLV/.github`, has no runtime
-contract, so the smoke never runs anything from it.
+contract, so the smoke never runs anything from it; see
+[coverage](#coverage).
 
 ### Supported commands
 
@@ -847,4 +911,5 @@ error. The `check-inventory` pre-commit hook and CI run it, as described in
 [inventory validation](inventory.md#validation).
 
 [#10]: https://github.com/OpenTLV/opentlv-workspace/issues/10
+[#74]: https://github.com/OpenTLV/opentlv-workspace/issues/74
 [TOML 1.0]: https://toml.io/en/v1.0.0

@@ -309,11 +309,15 @@ change in an issue before editing the inventory. In the pull request:
 3. Add, change, or remove the pin in `integration.toml` to match. An added
    repository needs a reviewed first revision, chosen and described as in
    [reviewing and changing pins](integration.md#reviewing-and-changing-pins).
-4. Update every other consumer of the inventory in the same pull request,
+4. Add, change, or remove the runtime contract of the repository in
+   `scripts/opentlv_workspace/coverage.py`, as described in
+   [coverage](integration.md#coverage). Full integration fails for a pinned
+   repository without one.
+5. Update every other consumer of the inventory in the same pull request,
    so no configuration lists a different set of repositories. Documentation
    links to the inventory instead of listing the repositories.
-5. Record the change in the [changelog](../CHANGELOG.md).
-6. Run the [validation](#validation), which checks the inventory rules and
+6. Record the change in the [changelog](../CHANGELOG.md).
+7. Run the [validation](#validation), which checks the inventory rules and
    that the editor workspace roots and the manifest pins match the
    inventory, and fix every reported problem. Then run the remaining
    [local checks](development.md#run-the-local-checks).

@@ -211,12 +211,14 @@ local bare repositories. They never fetch the real OpenTLV repositories,
 so the suite stays offline.
 
 [Full integration](integration.md#full-integration), the first part of
-[#10], has two test modules:
+[#10], has three test modules:
 
 | Area | Required coverage | Tests |
 | --- | --- | --- |
 | Scenario orchestration | Both scenarios run in order, each with its own report, and a failed scenario neither stops nor changes the other. Each rule that rejects evidence, including a passed report with a failed check and matching reports that miss a pinned repository, each difference between the reports, and pins that cannot be resolved fail the run. | `test_full_integration.py` runs the orchestration against a fake check that writes chosen reports and exit statuses. |
 | End to end | Passing scenarios, a failed sibling or remote scenario, missing siblings, a dirty workspace, a manifest that pins a branch, and reports that cannot be written give the documented exit status and outcomes. Repeated runs write the same reports, and no checkout or remote changes. | `test_run_full_integration.py` runs `scripts/run_full_integration.py` against the pinned fixtures and checks every report with `report_violations()`. |
+| Coverage | Every managed repository has a runtime contract, and only Core has a runtime check. A scenario counts as verifying a checkout only with accepted evidence and a verified entry at the pin, a repository without a contract fails the run, and the coverage of Core never claims runtime coverage. | `test_coverage.py` checks the contracts against `repositories.toml`. `test_full_integration.py` checks the coverage of fake reports. |
+| Community checkout | A community checkout of another repository, at another commit, or with an untracked file fails full integration while Core still passes. A pinned community commit with scripts, a workflow, build files, and hooks that the sibling's Git configuration runs leaves no trace of running, and no checkout changes. | `test_run_full_integration.py` |
 
 The [Core smoke](integration.md#core-smoke) has two test modules. They run
 the smoke against a fake CMake and CTest from `make_fake_cmake()` and
