@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Recorded the first hosted Full integration runs: the Core smoke passed with GCC 13 on Ubuntu 24.04 and MSVC v143 on Windows Server 2022, and a run with missing reports failed the `full-integration` check. The CI guide now states that macOS gets checkout provenance only. (#75)
 - The pre-commit hooks no longer run the workspace tests, so a commit that changes Python takes seconds instead of minutes. Run the tests with `python scripts/run_tests.py`; the required `tests` check still runs them on every pull request. (#81)
 - Pull requests to `main` now merge only when the `quality`, `tests`, and `workflow-analyzers` checks and CodeQL pass on a branch that is up to date with `main`. (#54)
 - The workspace tests now disable automatic Git maintenance, so a background maintenance run after a fixture commit can no longer fail a test that checks a checkout for changes. (#52)
