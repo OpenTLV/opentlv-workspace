@@ -63,7 +63,8 @@ Git is missing or a test is skipped for a reason that
 release.
 
 A partial run does not replace the full run. Before opening a pull request,
-run the full suite, or `pre-commit run --all-files`, which includes it.
+run the full suite with `python scripts/run_tests.py`. The pre-commit hooks
+do not run the tests, so a successful commit does not mean that they pass.
 
 ## Test layout
 

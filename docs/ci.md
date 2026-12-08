@@ -39,8 +39,10 @@ pre-commit run --all-files --show-diff-on-failure
 Every hook is a `language: system` hook that runs a tool from the lock, so
 the job downloads only the locked wheels from PyPI. A hook that modifies a
 file fails the job, and `--show-diff-on-failure` prints the change it
-would make. The hooks include the inventory check and the workspace tests,
-so the PR job covers everything the Main job checks.
+would make. The hooks include the inventory check but not the workspace
+tests. On pull requests, the [test matrix](#test-matrix) runs the tests
+and the inventory check, so the required `quality` and `tests` checks
+together cover everything the Main job checks.
 
 ### Main smoke
 

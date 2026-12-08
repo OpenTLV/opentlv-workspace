@@ -83,12 +83,23 @@ not ignore.
 | `ruff-check` | Python | Rejects syntax errors and lint violations |
 | `ruff-format` | Python | Formats the file |
 | `check-inventory` | `repositories.toml`, `opentlv.code-workspace`, `integration.toml`, and Python under `scripts/` | Runs `python scripts/check_inventory.py`, which rejects inventory rule violations, editor roots that do not match the inventory, and invalid or inconsistent integration pins. See [inventory validation](inventory.md#validation) and [manifest validation](integration.md#validation) |
-| `unittest` | `repositories.toml`, `opentlv.code-workspace`, `integration.toml`, and Python under `scripts/` and `tests/` | Runs the workspace tests with `python -m unittest discover --start-directory tests --top-level-directory .` and rejects any failure |
 | `reuse` | Whole repository | Rejects files without copyright or license information, invalid license identifiers, and missing or unused license texts. See [licensing metadata](licensing.md) |
 
 A hook that modifies a file fails the run. Review the change, stage it, and
 run the checks again. To run one hook, pass its ID, for example
 `pre-commit run yamllint --all-files`.
+
+The hooks do not run the workspace tests, because the full suite takes
+several minutes and would delay every commit that changes Python. Run the
+tests explicitly before opening a pull request:
+
+```sh
+python scripts/run_tests.py
+```
+
+See [running the suite](testing.md#running-the-suite). On a pull request,
+the required `Tests` workflow runs the suite on every supported platform
+and Python version; see [continuous integration](ci.md#test-matrix).
 
 ### Configuration choices
 
@@ -106,9 +117,9 @@ run the checks again. To run one hook, pass its ID, for example
   `charset-normalizer`, so the check needs no system packages on any
   platform.
 - The workspace tests use the standard library `unittest` module, so they
-  add no contributor tool pins. The test runner and the `check-inventory`
-  hook run with the Python of the active environment, which is the
-  interpreter the contributor created the environment with.
+  add no contributor tool pins. The `check-inventory` hook runs with the
+  Python of the active environment, which is the interpreter the
+  contributor created the environment with.
 
 ## Commands for continuous integration
 

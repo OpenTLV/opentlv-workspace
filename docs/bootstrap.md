@@ -275,8 +275,9 @@ checkout is valid.
   python -m unittest discover --start-directory tests --top-level-directory .
   ```
 
-- `pre-commit run --all-files` runs these tests together with the other
-  [local checks](development.md#run-the-local-checks).
+- `python scripts/run_tests.py` runs these tests together with the rest
+  of the suite and also checks the skips. The pre-commit
+  [local checks](development.md#run-the-local-checks) do not run the tests.
 
 To try a full bootstrap without touching your own workspace, clone the host
 into an empty scratch directory outside any other Git checkout and run the

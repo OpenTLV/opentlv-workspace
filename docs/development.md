@@ -88,12 +88,13 @@ repository does not contain yet, such as symbolic links, report
 - To run one check, pass its hook ID, for example
   `pre-commit run reuse --all-files`.
 
-The checks include the workspace tests and the
-[inventory validation](inventory.md#validation). Both use only the standard
-library and also run without the virtual environment:
+The checks include the [inventory validation](inventory.md#validation) but
+not the workspace tests, which take several minutes. Run the tests
+explicitly before opening a pull request. Both commands use only the
+standard library and also run without the virtual environment:
 
 ```sh
-python -m unittest discover --start-directory tests --top-level-directory .
+python scripts/run_tests.py
 python scripts/check_inventory.py
 ```
 
