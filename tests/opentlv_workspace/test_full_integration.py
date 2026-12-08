@@ -30,6 +30,7 @@ from opentlv_workspace.full_integration import (
     compare_smoke,
     read_pins,
     read_report,
+    remove_report,
     report_problems,
     repository_coverage,
     run_full_integration,
@@ -521,6 +522,35 @@ class RunScenarioTest(FakeCheckTest):
         self.assertNotIn(str(path), " ".join(result.problems))
         self.assertIsNone(result.returncode)
         self.assertEqual(self.calls(), [])
+
+    def test_only_an_existing_report_needs_removal(self) -> None:
+        # No report can exist below a missing directory or below a file,
+        # which POSIX reports as NotADirectoryError and Windows as
+        # FileNotFoundError; both leave nothing to remove.
+        blocker = self.base / "blocker"
+        write_text(blocker, "not a directory\n")
+        for path in (self.base / "missing" / "r.json", blocker / "r.json"):
+            with self.subTest(path=path):
+                remove_report(path)
+        report = self.base / "r.json"
+        write_text(report, "{}\n")
+        remove_report(report)
+        self.assertFalse(report.exists())
+        # A directory is not a report that can be removed.
+        (self.base / "d.json").mkdir()
+        with self.assertRaises(OSError):
+            remove_report(self.base / "d.json")
+        self.assertEqual(blocker.read_text("utf-8"), "not a directory\n")
+
+    def test_a_report_below_a_file_is_not_stale(self) -> None:
+        # The check runs, cannot write its report, and is rejected for that.
+        write_text(self.output, "not a directory\n")
+        self.behave(sibling=(1, None))
+        result = self.run_one(Scenario.SIBLING)
+        self.assert_rejected(
+            result, "no report was written; the check exited with status 1"
+        )
+        self.assertEqual(len(self.calls()), 1)
 
     def test_a_check_that_cannot_start_is_rejected(self) -> None:
         with mock.patch.object(

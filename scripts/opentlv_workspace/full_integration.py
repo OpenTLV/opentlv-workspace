@@ -339,6 +339,21 @@ def smoke_report_path(output: Path) -> Path:
     return output / SMOKE_DIRECTORY / SMOKE_REPORT
 
 
+def remove_report(path: Path) -> None:
+    """Remove the report of an earlier run at ``path``, if there is one.
+
+    A path whose parent is missing or is not a directory holds no report,
+    so there is nothing to remove; POSIX systems report the second case
+    as :class:`NotADirectoryError` and Windows as
+    :class:`FileNotFoundError`. Any other error is raised, because a report
+    that cannot be removed could not be told apart from a new one.
+    """
+    try:
+        path.unlink()
+    except (FileNotFoundError, NotADirectoryError):
+        pass
+
+
 def check_command(
     scenario: Scenario,
     root: Path,
@@ -574,7 +589,7 @@ def _run_evidence(
     reports with them.
     """
     try:
-        path.unlink(missing_ok=True)
+        remove_report(path)
     except OSError as error:
         return (
             None,
@@ -612,7 +627,8 @@ def read_report(path: Path) -> tuple[dict[str, Any] | None, str | None]:
     """Return the JSON object in ``path``, or ``None`` and the reason."""
     try:
         data = path.read_bytes()
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):
+        # As in remove_report(), no file can exist below a non-directory.
         return None, "no report was written"
     except OSError as error:
         return None, f"the report cannot be read: {_reason(error)}"

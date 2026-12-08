@@ -390,9 +390,12 @@ class RunFullIntegrationScriptTest(unittest.TestCase):
             temporary=self.temporary,
         )
         self.assertEqual(result.returncode, 1)
-        self.assertIn("  sibling: rejected (", result.stdout)
-        self.assertIn("  remote: rejected (", result.stdout)
+        # Nothing stale can be below a file, so both checks run on every
+        # platform and fail to write their reports.
+        self.assertIn("  sibling: rejected (exit status 1), no report", result.stdout)
+        self.assertIn("  remote: rejected (exit status 1), no report", result.stdout)
         self.assertIn("2 with rejected evidence", result.stderr)
+        self.assertNotIn("cannot be removed", result.stderr)
         self.assertIn("the aggregated report cannot be written", result.stderr)
         self.assertIn("The aggregated report was not written.", result.stderr)
         self.assertEqual(output.read_text(encoding="utf-8"), "not a directory\n")

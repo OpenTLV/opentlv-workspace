@@ -43,6 +43,7 @@ from opentlv_workspace.full_integration import (
     ScenarioResult,
     SmokeOutcome,
     SmokeResult,
+    remove_report,
     run_full_integration,
 )
 from opentlv_workspace.full_report import REPORT_NAME, build_full_report
@@ -127,7 +128,7 @@ def main(argv: list[str] | None = None) -> int:
     # An aggregated report of an earlier run must never outlive a run that
     # cannot replace it.
     try:
-        aggregated.unlink(missing_ok=True)
+        remove_report(aggregated)
     except OSError as error:
         print(
             f"error: {aggregated}: the aggregated report of an earlier run cannot "
