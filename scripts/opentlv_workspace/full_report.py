@@ -166,9 +166,10 @@ def _report(item: ScenarioResult | SmokeResult, output: Path) -> str | None:
     """Return the path of the report that ``item`` wrote, relative to ``output``.
 
     ``None`` if the run did not start, so that a report of an earlier run is
-    never named, or if it wrote no report.
+    never named, or if it wrote no report. Only what was found when the
+    report was read counts; the file system is not checked again.
     """
-    if item.returncode is None or not item.report_path.is_file():
+    if item.returncode is None or not item.report_written:
         return None
     return _relative(item.report_path, output)
 

@@ -717,7 +717,7 @@ checked; the options and the platform how and where.
 | `scenario` | The checkout scenario of the run, or `null` for a smoke that was not requested. |
 | `outcome` | The [scenario outcome](#scenario-outcomes) or the [Core smoke outcome](#core-smoke-outcome). |
 | `exit_status` | The exit status of the run, or `null` if it did not start. |
-| `report` | The report that the run wrote, relative to the output directory: `sibling.json`, `remote.json`, or `core-smoke/report.json`. `null` if the run did not start or wrote no report, so the report of an earlier run is never named. The logs of the smoke are in `core-smoke/logs/`, as its report lists them. |
+| `report` | The report that the run wrote, relative to the output directory: `sibling.json`, `remote.json`, or `core-smoke/report.json`. `null` if the run did not start or wrote no report, so the report of an earlier run is never named. The value records what full integration found when it read the report; the files are not checked again when the aggregated report is written. The logs of the smoke are in `core-smoke/logs/`, as its report lists them. |
 
 #### Aggregated repository entries
 

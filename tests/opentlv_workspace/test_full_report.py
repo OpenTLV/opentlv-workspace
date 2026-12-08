@@ -350,6 +350,21 @@ class FullReportTest(FakeCheckTest):
         self.assertEqual(messages[-1], expected)
         self.assertEqual(report["problems"][1]["location"], "<workspace>")
 
+    def test_report_paths_come_from_the_validation_only(self) -> None:
+        # An unreadable sibling report was written; the remote check wrote
+        # none. Changing the files after the run changes nothing.
+        self.behave(sibling=(0, "{"), remote=(0, None))
+        result = self.run_all(core_smoke=Scenario.REMOTE)
+        before = self.build(result)
+        self.assertEqual(
+            [run["report"] for run in before["runs"]],
+            ["sibling.json", None, "core-smoke/report.json"],
+        )
+        (self.output / "sibling.json").unlink()
+        (self.output / "core-smoke" / "report.json").unlink()
+        write_text(self.output / "remote.json", "{}\n")
+        self.assertEqual(self.build(result), before)
+
     def test_same_evidence_gives_the_same_report_except_durations(self) -> None:
         first = self.aggregate(core_smoke=Scenario.REMOTE)
         second = self.aggregate(core_smoke=Scenario.REMOTE)

@@ -523,6 +523,21 @@ class RunScenarioTest(FakeCheckTest):
         self.assertIsNone(result.returncode)
         self.assertEqual(self.calls(), [])
 
+    def test_whether_a_report_was_written_is_recorded_when_it_is_read(self) -> None:
+        for report, written in (
+            (None, False),
+            ("{", True),
+            (json.dumps(make_report("sibling")), True),
+        ):
+            with self.subTest(report=report):
+                self.behave(sibling=(0, report))
+                result = self.run_one(Scenario.SIBLING)
+                self.assertIs(result.written, written)
+                self.assertIs(result.report_written, written)
+        # A parsed report was written, also in a result built by hand.
+        built = ScenarioResult(Scenario.SIBLING, Path("s.json"), 0, make_report("s"))
+        self.assertTrue(built.report_written)
+
     def test_only_an_existing_report_needs_removal(self) -> None:
         # No report can exist below a missing directory or below a file,
         # which POSIX reports as NotADirectoryError and Windows as

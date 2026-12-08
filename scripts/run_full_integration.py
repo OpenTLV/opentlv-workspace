@@ -259,7 +259,7 @@ def _describe(result: ScenarioResult | SmokeResult) -> str:
     ran = "not run" if result.returncode is None else f"exit status {result.returncode}"
     report = (
         f"report {result.report_path}"
-        if result.returncode is not None and result.report_path.is_file()
+        if result.returncode is not None and result.report_written
         else "no report"
     )
     return f"{result.outcome.value} ({ran}), {report}"

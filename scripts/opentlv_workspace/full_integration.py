@@ -95,6 +95,9 @@ SMOKE_SCRIPT = Path(__file__).resolve().parent.parent / "run_core_smoke.py"
 SMOKE_DIRECTORY = "core-smoke"
 SMOKE_REPORT = "report.json"
 
+# Why a report cannot be read when the run left none.
+NO_REPORT = "no report was written"
+
 # The documented exit statuses of the check that come with a report.
 _PASSED_EXIT = 0
 _FAILED_EXIT = 1
@@ -160,7 +163,8 @@ class ScenarioResult:
     be read. ``problems`` lists why the evidence was rejected; a scenario
     with no problems has a report whose status matches its exit status.
     ``duration`` is how long the check ran, in seconds, or ``None`` if it
-    did not start.
+    did not start. ``written`` tells whether a report was found when it was
+    read after the check, also one that could not be parsed.
     """
 
     scenario: Scenario
@@ -169,11 +173,21 @@ class ScenarioResult:
     report: dict[str, Any] | None
     problems: tuple[str, ...] = ()
     duration: float | None = None
+    written: bool = False
 
     @property
     def accepted(self) -> bool:
         """Whether the report can be used as evidence."""
         return self.report is not None and not self.problems
+
+    @property
+    def report_written(self) -> bool:
+        """Whether the run left a report, as found when it was read.
+
+        A parsed report was written. The file system is not checked again,
+        so a later change to it cannot change the result.
+        """
+        return self.written or self.report is not None
 
     @property
     def outcome(self) -> ScenarioOutcome:
@@ -199,11 +213,21 @@ class SmokeResult:
     report: dict[str, Any] | None
     problems: tuple[str, ...] = ()
     duration: float | None = None
+    written: bool = False
 
     @property
     def accepted(self) -> bool:
         """Whether the report can be used as evidence."""
         return self.report is not None and not self.problems
+
+    @property
+    def report_written(self) -> bool:
+        """Whether the run left a report, as found when it was read.
+
+        A parsed report was written. The file system is not checked again,
+        so a later change to it cannot change the result.
+        """
+        return self.written or self.report is not None
 
     @property
     def outcome(self) -> SmokeOutcome:
@@ -539,12 +563,19 @@ def run_scenario(
     """
     path = report_path(output, scenario)
     command = check_command(scenario, root, path, transport, git=git, script=script)
-    returncode, report, problems, duration = _run_evidence(
-        command, path, "check", "scenario", script
+    run = _run_evidence(command, path, "check", "scenario", script)
+    problems = run.problems
+    if run.report is not None and run.returncode is not None:
+        problems = report_problems(run.report, scenario, run.returncode, pins)
+    return ScenarioResult(
+        scenario,
+        path,
+        run.returncode,
+        run.report,
+        tuple(problems),
+        run.duration,
+        run.written,
     )
-    if report is not None:
-        problems = report_problems(report, scenario, returncode, pins)
-    return ScenarioResult(scenario, path, returncode, report, tuple(problems), duration)
 
 
 def run_smoke(
@@ -568,68 +599,90 @@ def run_smoke(
     command = smoke_command(
         scenario, root, output, transport, git=git, cmake=cmake, script=script
     )
-    returncode, report, problems, duration = _run_evidence(
-        command, path, "smoke", "smoke", script
+    run = _run_evidence(command, path, "smoke", "smoke", script)
+    problems = run.problems
+    if run.report is not None and run.returncode is not None:
+        problems = smoke_problems(run.report, scenario, run.returncode, pins)
+    return SmokeResult(
+        scenario,
+        path,
+        run.returncode,
+        run.report,
+        tuple(problems),
+        run.duration,
+        run.written,
     )
-    if report is not None:
-        problems = smoke_problems(report, scenario, returncode, pins)
-    return SmokeResult(scenario, path, returncode, report, tuple(problems), duration)
+
+
+@dataclass(frozen=True)
+class _Run:
+    """What running a check or the smoke left, before its report is judged.
+
+    ``returncode`` is ``None`` if the command did not run. ``report`` is
+    ``None`` if none can be read, and ``problems`` says why the evidence is
+    rejected so far. ``duration`` is how long the command ran, in seconds,
+    and ``written`` whether a report was found when it was read.
+    """
+
+    returncode: int | None
+    report: dict[str, Any] | None
+    problems: list[str]
+    duration: float | None = None
+    written: bool = False
 
 
 def _run_evidence(
     command: list[str], path: Path, name: str, subject: str, script: Path
-) -> tuple[int | None, dict[str, Any] | None, list[str], float | None]:
+) -> _Run:
     """Remove the old report at ``path``, run ``command``, and read the new one.
 
-    Return the exit status, or ``None`` if the command did not run; the
-    report, or ``None`` if none can be read; why the evidence is rejected so
-    far; and how long the command ran, in seconds. ``name`` names the
-    command, ``subject`` what it checks, and ``script`` the script that it
-    runs, in the problems. The problems never name ``path``, which a caller
-    reports with them.
+    ``name`` names the command, ``subject`` what it checks, and ``script``
+    the script that it runs, in the problems. The problems never name
+    ``path``, which a caller reports with them.
     """
     try:
         remove_report(path)
     except OSError as error:
-        return (
+        return _Run(
             None,
             None,
             [
                 f"the report of an earlier run cannot be removed: "
                 f"{_reason(error)}; the {subject} was not run"
             ],
-            None,
         )
     started = time.monotonic()
     try:
         completed = subprocess.run(command, stdin=subprocess.DEVNULL, check=False)
     except OSError as error:
-        return (
-            None,
-            None,
-            [f"the {name} {script} cannot be started: {_reason(error)}"],
-            None,
+        return _Run(
+            None, None, [f"the {name} {script} cannot be started: {_reason(error)}"]
         )
     duration = time.monotonic() - started
     returncode = completed.returncode
     report, problem = read_report(path)
     if report is None:
-        return (
+        return _Run(
             returncode,
             None,
             [f"{problem}; the {name} exited with status {returncode}"],
             duration,
+            problem != NO_REPORT,
         )
-    return returncode, report, [], duration
+    return _Run(returncode, report, [], duration, True)
 
 
 def read_report(path: Path) -> tuple[dict[str, Any] | None, str | None]:
-    """Return the JSON object in ``path``, or ``None`` and the reason."""
+    """Return the JSON object in ``path``, or ``None`` and the reason.
+
+    The reason is :data:`NO_REPORT` exactly when there is no file at
+    ``path``.
+    """
     try:
         data = path.read_bytes()
     except (FileNotFoundError, NotADirectoryError):
         # As in remove_report(), no file can exist below a non-directory.
-        return None, "no report was written"
+        return None, NO_REPORT
     except OSError as error:
         return None, f"the report cannot be read: {_reason(error)}"
     try:
