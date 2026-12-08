@@ -20,7 +20,7 @@ checks out the pinned commits of the managed repositories and builds Core.
 | Main | `.github/workflows/main.yml` | Pushes to `main`, manual dispatch | `smoke` | Runs the inventory check and the offline workspace tests with no contributor tools |
 | Tests | `.github/workflows/tests.yml` | Pull requests targeting `main`, pushes to `main`, manual dispatch | `tests` | Runs the inventory check and the offline workspace tests on Windows, Linux, and macOS with every supported CPython release, and fails on an unexpected skip |
 | Workflow analyzers | `.github/workflows/workflow-analyzers.yml` | Pull requests targeting `main`, pushes to `main`, manual dispatch | `workflow-analyzers` | Checks every workflow with actionlint, and every workflow and the Dependabot configuration with zizmor |
-| Full integration | `.github/workflows/full-integration.yml` | Manual dispatch, calls from another workflow of this repository | `full-integration` | Checks out the pinned commits, runs full integration of both checkout scenarios and the Core smoke on Linux, Windows, and macOS, and uploads the reports |
+| Full integration | `.github/workflows/full-integration.yml` | Manual dispatch, calls from another workflow of this repository | `full-integration` | Checks out the pinned commits, runs full integration of both checkout scenarios on Linux, Windows, and macOS, with the Core smoke on Linux and Windows and checkout provenance only on macOS, and uploads the reports |
 
 The `quality`, `smoke`, and `workflow-analyzers` jobs run on GitHub-hosted
 Ubuntu 24.04 x86-64 runners with CPython 3.11, the [supported minimum](layout.md#python-support).
@@ -267,7 +267,11 @@ Each platform is a job named `full integration (<runner image>)`:
 - **Gate.** The aggregate `full-integration` job depends on every platform
   and runs with `if: always()`. It succeeds only if every platform job
   succeeded, so a failed, cancelled, or skipped platform, a failed scenario
-  or smoke, rejected evidence, or a missing report fails it.
+  or smoke, rejected evidence, or a missing report fails it. On 2026-12-08,
+  [run #3] and [run #4] on a temporary branch removed the reports on
+  `ubuntu-24.04` before the upload: the Ubuntu job failed at the upload
+  with no artifact, Windows and macOS passed, and `full-integration`
+  failed. The branch was not merged.
 - **Network.** The checkouts are fetched from GitHub over HTTPS without
   credentials. Git never prompts, so a repository that is not public fails
   its checkout.
@@ -397,3 +401,5 @@ run is not a CI result. Report it as local validation in the pull request.
 [actionlint release]: https://github.com/rhysd/actionlint/releases/tag/v1.7.12
 [zizmor]: https://docs.zizmor.sh/
 [PyPI JSON API]: https://pypi.org/pypi/zizmor/json
+[run #3]: https://github.com/OpenTLV/opentlv-workspace/actions/runs/48046702742
+[run #4]: https://github.com/OpenTLV/opentlv-workspace/actions/runs/48046725986

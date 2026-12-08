@@ -1160,10 +1160,24 @@ configurations that a report shows.
 This configuration meets the requirements of the Core README but is not
 in Core's CI matrix. The [Full integration workflow](ci.md#full-integration)
 runs the smoke on two configurations of that matrix: GCC 13 on
-`ubuntu-24.04` x86-64 and MSVC v143 for x64 on `windows-2022`. Record a
-row here only for a run that passed, with the toolchain that its smoke
-report records. Until then, no configuration of Core's matrix has a
-recorded smoke.
+`ubuntu-24.04` x86-64 and MSVC v143 for x64 on `windows-2022`. These hosted
+runs passed, from workspace revision `865230a` with Core at
+`e5e559376b1063980c60f03342d9ed1d21a201b9`:
+
+| Date | Run | Platform | Toolchain | Result |
+| --- | --- | --- | --- | --- |
+| 2026-12-08 | [Full integration #1], `core-smoke=remote` | `ubuntu-24.04`, x86-64 | GCC 13.3.0 for C and C++, with the CMake and default generator of the image | Both scenarios and all seven smoke steps passed, and Core had `runtime` coverage. The Full integration step took about 4 seconds. |
+| 2026-12-08 | [Full integration #1], `core-smoke=remote` | `windows-2022`, x86-64 | MSVC 19.44.35230.0 (v143) for C and C++, with the CMake of the image and its default Visual Studio 2022 generator | Both scenarios and all seven smoke steps passed, and Core had `runtime` coverage. The Full integration step took about 24 seconds. |
+| 2026-12-08 | [Full integration #2], `core-smoke=sibling` | `ubuntu-24.04`, x86-64 | The same toolchain as in run #1 | Both scenarios and all seven smoke steps passed, and Core had `runtime` coverage. The Full integration step took about 18 seconds. |
+| 2026-12-08 | [Full integration #2], `core-smoke=sibling` | `windows-2022`, x86-64 | The same toolchain as in run #1 | Both scenarios and all seven smoke steps passed, and Core had `runtime` coverage. The Full integration step took about 24 seconds. |
+
+In both runs, `macos-15` arm64 passed both scenarios with checkout
+provenance only, as the workflow runs no smoke there, and the aggregate
+`full-integration` check passed. The durations are those of the workflow
+step; the aggregated report of each platform, in the artifacts of the run,
+records them in milliseconds. Record a new row only for a run that passed,
+with the toolchain that its smoke report records. Clang 18, x86, and
+shared libraries, which Core's CI also builds, have no recorded smoke.
 
 ## Platform limitations
 
@@ -1267,4 +1281,6 @@ error. The `check-inventory` pre-commit hook and CI run it, as described in
 [inventory validation](inventory.md#validation).
 
 [#75]: https://github.com/OpenTLV/opentlv-workspace/issues/75
+[Full integration #1]: https://github.com/OpenTLV/opentlv-workspace/actions/runs/48044184923
+[Full integration #2]: https://github.com/OpenTLV/opentlv-workspace/actions/runs/48044264617
 [TOML 1.0]: https://toml.io/en/v1.0.0
