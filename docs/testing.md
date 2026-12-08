@@ -176,8 +176,9 @@ that leaves a gap records it, and the follow-up issue, in the pull request.
 
 Pinned integration was implemented in [#9], *Implement pinned repository
 integration*. Its tests were added in the same pull requests as the code,
-and the suite contains no placeholders for them. The runtime integration
-and the aggregation of reports belong to [#10], which adds its own tests.
+and the suite contains no placeholders for them. Full integration, the
+Core smoke, and the aggregated report belong to [#10] and are tested as
+described below.
 
 Every area below has positive and negative tests. The module tests call
 the code directly, and `tests/test_check_integration.py` runs
@@ -211,13 +212,18 @@ local bare repositories. They never fetch the real OpenTLV repositories,
 so the suite stays offline.
 
 [Full integration](integration.md#full-integration), the first part of
-[#10], has three test modules:
+[#10], has four test modules. Every aggregated report that they produce is
+checked with `full_report_violations()` from `tests/support.py`, which
+encodes the documented [aggregated report](integration.md#aggregated-report)
+format independently of `scripts/opentlv_workspace/full_report.py`:
 
 | Area | Required coverage | Tests |
 | --- | --- | --- |
 | Scenario orchestration | Both scenarios run in order, each with its own report, and a failed scenario neither stops nor changes the other. Each rule that rejects evidence, including a passed report with a failed check and matching reports that miss a pinned repository, each difference between the reports, and pins that cannot be resolved fail the run. | `test_full_integration.py` runs the orchestration against a fake check that writes chosen reports and exit statuses. |
-| End to end | Passing scenarios, a failed sibling or remote scenario, missing siblings, a dirty workspace, a manifest that pins a branch, and reports that cannot be written give the documented exit status and outcomes. Repeated runs write the same reports, and no checkout or remote changes. | `test_run_full_integration.py` runs `scripts/run_full_integration.py` against the pinned fixtures and checks every report with `report_violations()`. |
-| Coverage | Every managed repository has a runtime contract, and only Core has a runtime check. A scenario counts as verifying a checkout only with accepted evidence and a verified entry at the pin, a repository without a contract fails the run, and the coverage of Core never claims runtime coverage. | `test_coverage.py` checks the contracts against `repositories.toml`. `test_full_integration.py` checks the coverage of fake reports. |
+| End to end | Passing scenarios, a failed sibling or remote scenario, missing siblings, a dirty workspace, a manifest that pins a branch, and reports that cannot be written give the documented exit status and outcomes. A passed, failed, and unavailable Core smoke with the fake CMake gives the documented exit status and coverage, and an aggregated report of an earlier run that cannot be removed stops the run. Repeated runs write the same reports and the same aggregated report except for its durations, and no checkout or remote changes. | `test_run_full_integration.py` runs `scripts/run_full_integration.py` against the pinned fixtures and the fake CMake and checks every report with `report_violations()`, `smoke_report_violations()`, and `full_report_violations()`. |
+| Coverage | Every managed repository has a runtime contract, and only Core has a runtime check. A scenario counts as verifying a checkout only with accepted evidence and a verified entry at the pin, a repository without a contract fails the run, and Core gets runtime coverage only from an accepted passed smoke on a checkout that both scenarios verified. | `test_coverage.py` checks the contracts against `repositories.toml`. `test_full_integration.py` checks the coverage of fake reports. |
+| Core smoke evidence | A requested smoke runs once after both scenarios, also after they fail, and its old report is removed first. Passed, failed, and unavailable reports in the documented format are accepted with the matching exit status. A missing, unreadable, malformed, or contradictory report, another scenario, a Core checkout other than the pin, and a workspace revision other than that of the scenarios are rejected, and only a passed smoke lets the run pass. | `test_full_integration.py` runs the orchestration against a fake smoke and checks fixture smoke reports with `smoke_report_violations()`. |
+| Aggregated report | Passing runs with and without the smoke, failed, rejected, unavailable, and stale evidence, unresolved pins, and runs that did not start give the documented status, runs, actual revisions, coverage, and problems. A rejected report is named but contributes nothing else, paths are redacted, and the same evidence gives the same report except for the durations. | `test_full_report.py`, and `test_support.py` for `full_report_violations()` itself. |
 | Community checkout | A community checkout of another repository, at another commit, or with an untracked file fails full integration while Core still passes. A pinned community commit with scripts, a workflow, build files, and hooks that the sibling's Git configuration runs leaves no trace of running, and no checkout changes. | `test_run_full_integration.py` |
 
 The [Core smoke](integration.md#core-smoke) has two test modules. They run

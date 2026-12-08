@@ -855,6 +855,249 @@ def smoke_report_violations(report: object) -> list[str]:
     return found
 
 
+# The aggregated report format of docs/integration.md, written out here
+# instead of imported, like the formats above.
+FULL_KEYS = (
+    "schema",
+    "schema_version",
+    "status",
+    "workspace",
+    "options",
+    "platform",
+    "runs",
+    "repositories",
+    "durations_ms",
+    "problems",
+)
+FULL_SCHEMA = "opentlv-full-integration"
+FULL_SCHEMA_VERSION = 1
+FULL_OPTIONS_KEYS = ("transport", "core_smoke")
+FULL_PLATFORM_KEYS = ("system", "machine", "python")
+FULL_RUN_KEYS = ("name", "scope", "scenario", "outcome", "exit_status", "report")
+FULL_RUNS = ("sibling", "remote", "core-smoke")
+FULL_REPOSITORY_KEYS = (
+    "directory",
+    "repository",
+    "revision",
+    "actual",
+    "verified_in",
+    "contract",
+    "coverage",
+)
+FULL_DURATION_KEYS = (*FULL_RUNS, "total")
+FULL_PROBLEM_KEYS = ("run", "source", "location", "message")
+_SCENARIO_OUTCOMES = ("passed", "failed", "rejected")
+_SMOKE_OUTCOMES = ("passed", "failed", "unavailable", "rejected", "not-requested")
+# The exit status that each outcome of accepted evidence comes with.
+_SCENARIO_EXITS = {"passed": 0, "failed": 1}
+_SMOKE_EXITS = {"passed": 0, "failed": 1, "unavailable": 3}
+
+
+def full_report_violations(report: object) -> list[str]:
+    """Return how ``report`` breaks the documented aggregated report format.
+
+    The report is the parsed JSON of ``scripts/run_full_integration.py``. An
+    empty list means that it follows the "Aggregated report" section of
+    docs/integration.md: the keys and their order, the values, the runs and
+    their outcomes and exit statuses, the coverage of each repository, and
+    the agreement between the status and the evidence and problems.
+    """
+    found: list[str] = []
+    if not _has_keys(found, "report", report, FULL_KEYS):
+        return found
+    assert isinstance(report, dict)
+    if report["schema"] != FULL_SCHEMA:
+        found.append(f"schema: {report['schema']!r} is not {FULL_SCHEMA!r}")
+    version = report["schema_version"]
+    if type(version) is not int or version != FULL_SCHEMA_VERSION:
+        found.append(f"schema_version: {version!r} is not {FULL_SCHEMA_VERSION}")
+    status = report["status"]
+    if status not in ("passed", "failed"):
+        found.append(f"status: {status!r} is not passed or failed")
+
+    workspace = report["workspace"]
+    revision = None
+    if _has_keys(found, "workspace", workspace, ("revision",)):
+        assert isinstance(workspace, dict)
+        revision = workspace["revision"]
+        if revision is not None and not _is_sha(revision):
+            found.append("workspace.revision: is not null or a full SHA")
+
+    options = report["options"]
+    requested = None
+    if _has_keys(found, "options", options, FULL_OPTIONS_KEYS):
+        assert isinstance(options, dict)
+        if options["transport"] not in ("https", "ssh"):
+            found.append("options.transport: is not https or ssh")
+        requested = options["core_smoke"]
+        if requested not in (None, "sibling", "remote"):
+            found.append("options.core_smoke: is not null, sibling, or remote")
+
+    platform_info = report["platform"]
+    if _has_keys(found, "platform", platform_info, FULL_PLATFORM_KEYS):
+        assert isinstance(platform_info, dict)
+        for key, value in platform_info.items():
+            if value is not None and not _is_text(value):
+                found.append(f"platform.{key}: is not null or a non-empty string")
+
+    outcomes = _check_runs(found, report["runs"], requested)
+    smoke_passed = outcomes.get("core-smoke") == "passed"
+    complete = _check_full_repositories(found, report["repositories"], smoke_passed)
+
+    durations = report["durations_ms"]
+    if _has_keys(found, "durations_ms", durations, FULL_DURATION_KEYS):
+        assert isinstance(durations, dict)
+        for key, value in durations.items():
+            if value is not None and (type(value) is not int or value < 0):
+                found.append(f"durations_ms.{key}: is not null or a whole number")
+        if durations["total"] is None:
+            found.append("durations_ms.total: is null")
+        if requested is None and durations["core-smoke"] is not None:
+            found.append("durations_ms.core-smoke: is set, but no smoke was requested")
+
+    problems = report["problems"]
+    if not isinstance(problems, list):
+        found.append("problems: is not a list")
+        problems = []
+    for index, problem in enumerate(problems):
+        name = f"problems[{index}]"
+        if not _has_keys(found, name, problem, FULL_PROBLEM_KEYS):
+            continue
+        if problem["run"] is not None and problem["run"] not in FULL_RUNS:
+            found.append(f"{name}.run: is not null or a run")
+        if not _is_text(problem["source"]) or not _is_text(problem["message"]):
+            found.append(f"{name}: has no source or no message")
+        if problem["location"] is not None and not _is_text(problem["location"]):
+            found.append(f"{name}.location: is not null or a non-empty string")
+
+    should_pass = (
+        outcomes.get("sibling") == "passed"
+        and outcomes.get("remote") == "passed"
+        and outcomes.get("core-smoke") in ("passed", "not-requested")
+        and complete
+        and _is_sha(revision)
+        and not problems
+    )
+    if status == "passed" and not should_pass:
+        found.append("status: is passed, but the evidence or the problems disagree")
+    if status == "failed" and not problems:
+        found.append("problems: is empty, but the run failed")
+    return found
+
+
+def _check_runs(found: list[str], runs: object, requested: object) -> dict[str, object]:
+    """Check the runs and return the outcome of each run by its name."""
+    outcomes: dict[str, object] = {}
+    if not isinstance(runs, list) or len(runs) != len(FULL_RUNS):
+        found.append(f"runs: is not a list of the {len(FULL_RUNS)} runs")
+        return outcomes
+    for index, (run, expected) in enumerate(zip(runs, FULL_RUNS, strict=True)):
+        name = f"runs[{index}]"
+        if not _has_keys(found, name, run, FULL_RUN_KEYS):
+            continue
+        assert isinstance(run, dict)
+        if run["name"] != expected:
+            found.append(f"{name}.name: {run['name']!r} is not {expected!r}")
+            continue
+        outcome = run["outcome"]
+        outcomes[expected] = outcome
+        exit_status = run["exit_status"]
+        if exit_status is not None and type(exit_status) is not int:
+            found.append(f"{name}.exit_status: is not null or an integer")
+        report = run["report"]
+        if expected == "core-smoke":
+            documented, exits = _SMOKE_OUTCOMES, _SMOKE_EXITS
+            scope, scenario = "core-runtime", requested
+            path = "core-smoke/report.json"
+        else:
+            documented, exits = _SCENARIO_OUTCOMES, _SCENARIO_EXITS
+            scope, scenario, path = "checkout-provenance", expected, f"{expected}.json"
+        if run["scope"] != scope:
+            found.append(f"{name}.scope: {run['scope']!r} is not {scope!r}")
+        if run["scenario"] != scenario:
+            found.append(f"{name}.scenario: {run['scenario']!r} is not {scenario!r}")
+        if outcome not in documented:
+            found.append(f"{name}.outcome: {outcome!r} is not documented")
+        if report is not None and report != path:
+            found.append(f"{name}.report: {report!r} is not null or {path!r}")
+        if exit_status is None and report is not None:
+            found.append(f"{name}.report: is set, but the run did not start")
+        if outcome in exits and (exit_status != exits[outcome] or report is None):
+            found.append(
+                f"{name}: is {outcome}, but its exit status is not "
+                f"{exits[outcome]} or it has no report"
+            )
+        if expected == "core-smoke" and (
+            (outcome == "not-requested") != (requested is None)
+            or (outcome == "not-requested" and (exit_status, report) != (None, None))
+        ):
+            found.append(f"{name}: not-requested does not match the options")
+    return outcomes
+
+
+def _check_full_repositories(
+    found: list[str], entries: object, smoke_passed: bool
+) -> bool:
+    """Check the repository entries and return whether every one is covered."""
+    if not isinstance(entries, list):
+        found.append("repositories: is not a list")
+        return False
+    complete = bool(entries)
+    for index, item in enumerate(entries):
+        name = f"repositories[{index}]"
+        if not _has_keys(found, name, item, FULL_REPOSITORY_KEYS):
+            complete = False
+            continue
+        assert isinstance(item, dict)
+        if not _is_text(item["directory"]) or not _is_text(item["repository"]):
+            found.append(f"{name}: has no directory or no repository")
+        if not _is_sha(item["revision"]):
+            found.append(f"{name}.revision: is not a full SHA")
+        actual = item["actual"]
+        if _has_keys(found, f"{name}.actual", actual, FULL_RUNS):
+            assert isinstance(actual, dict)
+            for key, value in actual.items():
+                if value is not None and not _is_sha(value):
+                    found.append(f"{name}.actual.{key}: is not null or a full SHA")
+        verified = item["verified_in"]
+        if not isinstance(verified, list) or verified not in (
+            [],
+            ["sibling"],
+            ["remote"],
+            ["sibling", "remote"],
+        ):
+            found.append(f"{name}.verified_in: is not a list of scenarios in order")
+            verified = []
+        elif isinstance(actual, dict) and any(
+            actual.get(scenario) != item["revision"] for scenario in verified
+        ):
+            found.append(f"{name}.actual: differs from the pin in a verifying scenario")
+        contract = item["contract"]
+        if contract not in (None, "none", "core-smoke"):
+            found.append(f"{name}.contract: {contract!r} is not documented")
+        coverage = item["coverage"]
+        both = verified == ["sibling", "remote"]
+        expected = (
+            "incomplete"
+            if not both
+            else (
+                "runtime"
+                if contract == "core-smoke" and smoke_passed
+                else "checkout-only"
+            )
+        )
+        if coverage != expected:
+            found.append(f"{name}.coverage: {coverage!r} is not {expected!r}")
+        if (
+            coverage == "runtime"
+            and isinstance(actual, dict)
+            and actual.get("core-smoke") != item["revision"]
+        ):
+            found.append(f"{name}.actual.core-smoke: is not the pin, but runtime")
+        complete = complete and both and contract is not None
+    return complete
+
+
 # A fake CMake and CTest for the Core smoke. They act on the paths that the
 # smoke passes, so the smoke can run without CMake or a compiler. Variables
 # change what they do:
