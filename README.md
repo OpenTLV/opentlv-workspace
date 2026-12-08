@@ -19,6 +19,10 @@ coverage of each repository, can run the Core smoke as well, and writes an
 aggregated report of the outcomes, coverage, and durations.
 `scripts/run_core_smoke.py` builds, installs, and runs the examples of the
 pinned Core revision with the commands that its README documents.
+`scripts/checkout_pinned_siblings.py` creates the sibling checkouts at the
+pinned revisions, so a fresh clone can run full integration, and the
+manually started [Full integration workflow](docs/ci.md#full-integration)
+runs it on hosted Linux, Windows, and macOS runners.
 
 The managed repositories are cloned next to this checkout, and
 `opentlv.code-workspace` opens them together in VS Code. To set up the

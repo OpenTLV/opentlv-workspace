@@ -315,7 +315,7 @@ def checkout_pinned(component: Component, path: Path, git: Git) -> SelectedCheck
     """
     if not path.is_absolute():
         raise ValueError(f"the checkout path {path} is not absolute")
-    if _exists(path):
+    if path_exists(path):
         return _unusable(
             component,
             path,
@@ -443,14 +443,17 @@ def _select_sibling(component: Component, parent: Path, git: Git) -> SelectedChe
     return SelectedCheckout(component, path, problem, verified)
 
 
-def _exists(path: Path) -> bool:
+def path_exists(path: Path) -> bool:
+    """Return whether anything exists at ``path``, also a broken link.
+
+    A path that cannot be inspected counts as existing, so it is never
+    written to.
+    """
     try:
         os.lstat(path)
     except FileNotFoundError:
         return False
     except OSError:
-        # A path that cannot be inspected is treated as present and never
-        # written to.
         return True
     return True
 
