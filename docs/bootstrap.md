@@ -30,7 +30,10 @@ is a separate process that never changes developer checkouts: it either
 inspects them read-only or checks out the pinned commits in a temporary
 directory, as described in
 [checkout scenarios](integration.md#checkout-scenarios). The revisions it
-uses are recorded in the [integration manifest](integration.md).
+uses are recorded in the [integration manifest](integration.md). To run it
+from a fresh clone, create the sibling checkouts at the pinned revisions
+with [pinned sibling checkouts](integration.md#pinned-sibling-checkouts),
+which only ever creates new checkouts, instead of with bootstrap.
 
 ## Prerequisites
 

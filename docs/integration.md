@@ -13,8 +13,9 @@ rules that validation enforces, how the workspace revision is recorded,
 which checkouts integration uses, the provenance report that records them,
 how full integration checks both scenarios and what coverage it gives each
 repository, the Core smoke that builds and runs the pinned Core revision,
-the aggregated report that combines their evidence, and how pins are
-reviewed and changed.
+the aggregated report that combines their evidence, how to reproduce a
+full integration run locally and in CI, and how pins are reviewed and
+changed.
 
 The manifest is separate from developer bootstrap. Bootstrap prepares
 checkouts on whatever branch a contributor works on and never reads the
@@ -144,7 +145,9 @@ keeps its branch, index, work tree, and uncommitted changes, also when
 verification fails.
 
 - A missing checkout is reported, never cloned. Create it with bootstrap,
-  or use the remote scenario.
+  create it at the pinned commit with
+  [pinned sibling checkouts](#pinned-sibling-checkouts), or use the remote
+  scenario.
 - A path that is not a usable checkout is reported with the same message
   as in bootstrap.
 - A checkout at another commit, or with uncommitted changes or untracked
@@ -429,8 +432,10 @@ the existing check and repeats none of its checkout logic, and it states
 the [coverage](#coverage) that the run gives each pinned repository. On
 request it also runs the [Core smoke](#core-smoke) and judges its report
 in the same way. It combines all of this evidence in one
-[aggregated report](#aggregated-report). A hosted workflow that runs it
-belongs to [#10].
+[aggregated report](#aggregated-report). The
+[Full integration workflow](ci.md#full-integration) runs it on hosted
+runners, and [reproducing full integration](#reproducing-full-integration)
+describes how to run the same commands locally.
 
 ### Running full integration
 
@@ -846,6 +851,89 @@ A run with an unavailable Core smoke, shortened to the Core entry:
 }
 ```
 
+### Pinned sibling checkouts
+
+The sibling scenario only verifies existing checkouts. A fresh host
+checkout, such as the one of the hosted workflow, has none.
+`scripts/checkout_pinned_siblings.py` creates them at the pinned commits:
+
+```sh
+python scripts/checkout_pinned_siblings.py
+python scripts/checkout_pinned_siblings.py --transport ssh
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--transport https` or `--transport ssh` | The transport of the remote URLs. The default is HTTPS. |
+| `--git PATH` | The Git executable. The default is found on the absolute `PATH` directories. |
+| `--root PATH` | The host checkout. The default is the checkout of the script. |
+
+It resolves the manifest like the [check](#running-a-check) and creates
+one checkout per pin at `<parent of the host checkout>/<inventory directory>`,
+where [bootstrap](bootstrap.md) would place it. Each checkout is made with
+the commands, isolation settings, and time limits of the
+[remote scenario](#remote-scenario): only the pinned commit is fetched and
+checked out detached, `origin` is the canonical URL of the chosen
+transport, and the result must pass
+[checkout verification](#checkout-verification).
+
+Existing checkouts are never changed. Every sibling path must be new: if
+anything exists at one of them, every such path is reported and no Git
+command runs. To use contributor checkouts, bring them to the pinned
+commits yourself instead. A failure does not stop the repositories that
+follow it, and nothing is removed afterwards: whatever a failed checkout
+left stays for inspection and must be moved aside before the script runs
+again.
+
+| Exit status | Meaning |
+| --- | --- |
+| `0` | Every pinned commit was checked out and verified. |
+| `1` | The plan cannot be resolved, a sibling path already exists, or a checkout failed. |
+| `2` | Usage error. Nothing is checked out. |
+
+The new checkouts keep the isolation settings of the remote scenario in
+their local Git configuration, so no hook runs in them. In the sibling
+scenario, full integration verifies them like any other sibling checkout.
+
+### Reproducing full integration
+
+A run is identified by the workspace revision and the pins that its
+[aggregated report](#aggregated-report) records. To reproduce a run of the
+hosted workflow, or a supported run on your own machine, start from an
+empty directory, so that the sibling checkouts are created at the pins:
+
+```sh
+mkdir opentlv-full
+cd opentlv-full
+git clone https://github.com/OpenTLV/opentlv-workspace.git
+cd opentlv-workspace
+git switch --detach <workspace revision>
+python scripts/check_inventory.py
+python scripts/checkout_pinned_siblings.py
+python scripts/run_full_integration.py --core-smoke remote
+```
+
+The hosted workflow runs the last three commands in a checkout of the
+workspace revision. Leave out `git switch` to check the current `main`,
+and leave out `--core-smoke remote` for checkout provenance only. The Core smoke needs the
+[prerequisites](#prerequisites) of the smoke; pass `--cmake` if CMake is
+not on `PATH`. The reports are written to `build/integration/full` in the
+host checkout. A local run is not a CI result: report it as local
+validation, with the platform and toolchain that its reports record.
+
+To run full integration in CI, start the
+[Full integration workflow](ci.md#full-integration) on the
+**Actions** tab, or with the GitHub CLI:
+
+```sh
+gh workflow run full-integration.yml --ref main -f core-smoke=remote
+```
+
+The workflow checks the workspace revision of the chosen ref and the pins
+of its `integration.toml`. To check other pins, change them in a pull
+request, as [reviewing and changing pins](#reviewing-and-changing-pins)
+describes, and run the workflow on its branch before the merge.
+
 ### What full integration changes
 
 Full integration writes only into its output directory: the report of each
@@ -1067,10 +1155,15 @@ configurations that a report shows.
 | Date | Platform | Toolchain | Run | Result |
 | --- | --- | --- | --- | --- |
 | 2026-12-07 | Windows 10 22H2 (10.0.19045), x86-64 | CMake 4.3.1-msvc1 of Visual Studio Community 2026 with its default generator, MSVC 19.52.37029.0 for C and C++ | Remote scenario, Core at `e5e559376b1063980c60f03342d9ed1d21a201b9` | All seven steps passed in 18 seconds, and the Core checkout was unchanged. With `CMAKE_GENERATOR` set to a generator that does not exist, `configure` failed with exit status 1 and no later step ran. |
+| 2026-12-08 | Windows 10 22H2 (10.0.19045), x86-64 | The same toolchain | Full integration with `--core-smoke remote`, run by the scripts of [#75] against a fresh clone of workspace revision `abed692` whose siblings `scripts/checkout_pinned_siblings.py` created over HTTPS | Both scenarios and all seven steps passed in 17 seconds, and Core had `runtime` coverage. An untracked file in the Core sibling then failed the sibling scenario and the run with exit status 1, and a second run of `scripts/checkout_pinned_siblings.py` refused the existing siblings and changed nothing. |
 
 This configuration meets the requirements of the Core README but is not
-in Core's CI matrix. No configuration of that matrix has run the smoke
-yet; the hosted workflow of [#10] is planned to run it there.
+in Core's CI matrix. The [Full integration workflow](ci.md#full-integration)
+runs the smoke on two configurations of that matrix: GCC 13 on
+`ubuntu-24.04` x86-64 and MSVC v143 for x64 on `windows-2022`. Record a
+row here only for a run that passed, with the toolchain that its smoke
+report records. Until then, no configuration of Core's matrix has a
+recorded smoke.
 
 ## Platform limitations
 
@@ -1173,5 +1266,5 @@ if all files are valid, `1` if it finds a problem, and `2` for a usage
 error. The `check-inventory` pre-commit hook and CI run it, as described in
 [inventory validation](inventory.md#validation).
 
-[#10]: https://github.com/OpenTLV/opentlv-workspace/issues/10
+[#75]: https://github.com/OpenTLV/opentlv-workspace/issues/75
 [TOML 1.0]: https://toml.io/en/v1.0.0

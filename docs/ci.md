@@ -7,8 +7,10 @@ SPDX-License-Identifier: MIT
 
 This document describes the GitHub Actions workflows of the workspace, what
 each one checks, how their security is restricted, and how to reproduce
-them locally. The workflows run only workspace-owned checks. They never
-clone, build, or test a managed repository.
+them locally. The workflows that run on pull requests and pushes run only
+workspace-owned checks and never clone, build, or test a managed
+repository. Only the Full integration workflow, which a maintainer starts,
+checks out the pinned commits of the managed repositories and builds Core.
 
 ## Workflows
 
@@ -18,10 +20,12 @@ clone, build, or test a managed repository.
 | Main | `.github/workflows/main.yml` | Pushes to `main`, manual dispatch | `smoke` | Runs the inventory check and the offline workspace tests with no contributor tools |
 | Tests | `.github/workflows/tests.yml` | Pull requests targeting `main`, pushes to `main`, manual dispatch | `tests` | Runs the inventory check and the offline workspace tests on Windows, Linux, and macOS with every supported CPython release, and fails on an unexpected skip |
 | Workflow analyzers | `.github/workflows/workflow-analyzers.yml` | Pull requests targeting `main`, pushes to `main`, manual dispatch | `workflow-analyzers` | Checks every workflow with actionlint, and every workflow and the Dependabot configuration with zizmor |
+| Full integration | `.github/workflows/full-integration.yml` | Manual dispatch, calls from another workflow of this repository | `full-integration` | Checks out the pinned commits, runs full integration of both checkout scenarios and the Core smoke on Linux, Windows, and macOS, and uploads the reports |
 
 The `quality`, `smoke`, and `workflow-analyzers` jobs run on GitHub-hosted
 Ubuntu 24.04 x86-64 runners with CPython 3.11, the [supported minimum](layout.md#python-support).
-The `Tests` matrix is described in [test matrix](#test-matrix).
+The `Tests` matrix is described in [test matrix](#test-matrix), and the
+platforms of full integration in [full integration](#full-integration).
 
 ### PR quality
 
@@ -197,10 +201,85 @@ and run `actionlint -shellcheck= -pyflakes=` from the repository root. The
 Run both analyzers on every workflow after an update, review new findings,
 and update the versions in this document.
 
+### Full integration
+
+The `Full integration` workflow runs
+[full integration](integration.md#full-integration) of the reviewed pins
+on hosted runners. No pull request or push triggers it, so it never slows
+down or blocks the pull request checks. A maintainer starts it on the
+**Actions** tab or with `gh workflow run full-integration.yml`, or another
+workflow of this repository calls it with `workflow_call`, for example
+before a release. [Reproducing full integration](integration.md#reproducing-full-integration)
+gives the local commands.
+
+| Input | Values | Default | Meaning |
+| --- | --- | --- | --- |
+| `core-smoke` | `remote`, `sibling`, or `none` | `remote` | The [checkout scenario](integration.md#checkout-scenarios) of the [Core smoke](integration.md#core-smoke) on the platforms that run it, or `none` for checkout provenance only. Any other value fails every platform. |
+
+The workspace revision is the commit of the chosen ref, and the pins are
+the `integration.toml` of that commit. No input overrides a pin, so the
+workflow only checks pins that were reviewed and merged, or proposed for
+review in the pull request of the chosen branch.
+
+Each platform is a job named `full integration (<runner image>)`:
+
+| Runner image | Architecture | CPython | Core smoke | Toolchain of the smoke |
+| --- | --- | --- | --- | --- |
+| `ubuntu-24.04` | x86-64 | 3.11 | Yes | GCC 13, selected with `CC=gcc-13` and `CXX=g++-13`, and the CMake and default generator of the image |
+| `windows-2022` | x86-64 | 3.11 | Yes | MSVC v143 for x64, with the CMake of the image and its default Visual Studio 2022 generator |
+| `macos-15` | arm64 | 3.11 | No | None |
+
+- **Smoke platforms.** The smoke runs only on configurations of Core's own
+  CI: GCC 13 on Ubuntu 24.04 x64 and MSVC v143 on Windows Server 2022.
+  Core's CI does not build on macOS, so the macOS job gives checkout
+  provenance only, and its aggregated report records the smoke as
+  `not-requested`. The Windows job therefore uses `windows-2022`, the image
+  of Core's MSVC jobs, not the `windows-2025` image of the
+  [test matrix](#test-matrix). The smoke report records the CMake and
+  compilers that actually ran.
+- **Steps.** Each job checks out the workspace revision into
+  `opentlv-workspace/` in the runner's work directory and runs, with the
+  minimum supported CPython:
+
+  ```sh
+  python scripts/check_inventory.py
+  python scripts/checkout_pinned_siblings.py
+  python scripts/run_full_integration.py --core-smoke <scenario>
+  ```
+
+- **Sibling checkouts.** [Pinned sibling checkouts](integration.md#pinned-sibling-checkouts)
+  are created next to the workspace checkout, so in CI the sibling scenario
+  verifies fresh checkouts of the pins, not a contributor's checkouts. The
+  remote scenario and a remote smoke fetch the pins again into their own
+  temporary directory.
+- **Evidence after a failure.** Full integration also runs when the sibling
+  checkouts failed, so that its reports record why the sibling scenario
+  fails.
+- **Artifacts.** The job uploads `build/integration/full/` of the workspace
+  checkout as the artifact `full-integration-<runner image>` whenever full
+  integration ran, also after a failure: `sibling.json`, `remote.json`, the
+  report and logs of a smoke under `core-smoke/`, and `full-integration.json`
+  with the workspace revision, the pins, the platform, the coverage, the
+  durations, and every problem. The upload fails the job if there is no
+  report. The reports follow the
+  [sensitive data](integration.md#sensitive-data) rules; the job log keeps
+  the absolute paths of the runner.
+- **Gate.** The aggregate `full-integration` job depends on every platform
+  and runs with `if: always()`. It succeeds only if every platform job
+  succeeded, so a failed, cancelled, or skipped platform, a failed scenario
+  or smoke, rejected evidence, or a missing report fails it.
+- **Network.** The checkouts are fetched from GitHub over HTTPS without
+  credentials. Git never prompts, so a repository that is not public fails
+  its checkout.
+- **Concurrency.** Runs are never cancelled by another run.
+
+A `macos-15` job can wait for a runner, as described in
+[runner capacity](#runner-capacity); re-run it instead of ignoring it.
+
 ## Check names
 
-The job names `quality`, `smoke`, `tests`, and `workflow-analyzers` are the check names that
-GitHub reports. Keep them stable: renaming a job changes the check name and
+The job names `quality`, `smoke`, `tests`, `workflow-analyzers`, and
+`full-integration` are the check names that GitHub reports. Keep them stable: renaming a job changes the check name and
 breaks any ruleset that requires it. The matrix job names change with the
 matrix, so a ruleset requires the aggregate `tests` check, never a single
 combination. CodeQL reports its own checks outside these workflows; see
@@ -209,6 +288,7 @@ combination. CodeQL reports its own checks outside these workflows; see
 The `main` ruleset requires `quality`, `tests`, and `workflow-analyzers`
 from the GitHub Actions app, a branch that is up to date with `main`, and
 CodeQL code scanning results. `smoke` runs only after a merge and is not
+required, and `full-integration` runs only on demand and is never
 required. See [required checks](governance.md#required-checks). Before
 renaming a required job, change the ruleset in the same pull request, or the
 pull request cannot merge.
@@ -236,20 +316,29 @@ A failing check fails its job, and a failing job fails the workflow run:
   `if: always()`. It succeeds only if the matrix result is `success`, so a
   failed, cancelled, timed-out, or skipped combination fails the `tests`
   check instead of leaving it missing or passing.
+- `scripts/checkout_pinned_siblings.py` exits with a non-zero status when a
+  pinned commit cannot be checked out and verified, and
+  `scripts/run_full_integration.py` when a scenario or a requested smoke
+  does not pass or its evidence is missing or rejected, as
+  [full integration result](integration.md#full-integration-result)
+  describes. The Full integration step and the report upload run after a
+  failed sibling checkout only to keep the evidence; the failed step still
+  fails the job. The aggregate `full-integration` job fails like `tests`.
 
 ## Security controls
 
 | Control | Setting |
 | --- | --- |
-| Token permissions | `contents: read` at the workflow level; no job requests more, and no job uses OIDC or secrets. Only the online zizmor step receives the read-only `GITHUB_TOKEN`, as `GH_TOKEN`, and it runs only for pushes to `main` |
+| Token permissions | `contents: read` at the workflow level; no job requests more, and no job uses OIDC or secrets. Only the online zizmor step receives the read-only `GITHUB_TOKEN`, as `GH_TOKEN`, and it runs only for pushes to `main`. A workflow that calls Full integration cannot give it more |
 | Checkout credentials | `persist-credentials: false`, so later steps cannot use the token |
 | Checked-out commit | `ref: ${{ github.sha }}`, the exact commit that triggered the run |
 | Action pins | `actions/checkout` and `actions/setup-python` pinned to full commit SHAs, with the release tag in a comment |
-| Untrusted input | No pull request title, body, branch name, or other event value is expanded into a shell command. Matrix values reach `run` scripts through environment variables |
-| Triggers | `pull_request` runs contributor code without secrets or write access; `pull_request_target` and `workflow_run` are not used |
-| Timeouts | Ten minutes per `quality`, `smoke`, and `workflow-analyzers` job, 15 minutes per matrix combination, and five minutes for the aggregate `tests` job |
+| Untrusted input | No pull request title, body, branch name, or other event value is expanded into a shell command. Matrix values and the `core-smoke` input reach `run` scripts through environment variables, and an unknown `core-smoke` value fails the job |
+| Triggers | `pull_request` runs contributor code without secrets or write access; `pull_request_target` and `workflow_run` are not used. Full integration runs only on `workflow_dispatch` and `workflow_call` |
+| Timeouts | Ten minutes per `quality`, `smoke`, and `workflow-analyzers` job, 15 minutes per matrix combination, five minutes for the aggregate `tests` and `full-integration` jobs, and 60 minutes per Full integration platform |
 | Concurrency | A new push to a pull request cancels the older PR, Tests, and Workflow analyzers runs. Runs for pushes to `main` are never cancelled, so every commit merged to `main` is checked |
-| Runners and caches | GitHub-hosted ephemeral runners, no dependency cache, and no artifacts shared between jobs |
+| Runners and caches | GitHub-hosted ephemeral runners, no dependency cache, and no artifacts shared between jobs. Full integration uploads its reports as artifacts for people to download; no job downloads them |
+| Managed repositories | Only Full integration fetches them, over HTTPS without credentials, at the pinned commits. Nothing from the community repository runs, and only the Core smoke builds and runs Core, as [coverage](integration.md#coverage) describes |
 | Analysis | Every workflow passes actionlint and zizmor; see [workflow analyzers](#workflow-analyzers) |
 
 Keep these controls when changing a workflow. Never expose secrets or a
@@ -261,9 +350,11 @@ token with write access to a job that runs pull request code.
 | --- | --- | --- |
 | `actions/checkout` | v7.0.1 | `3d3c42e5aac5ba805825da76410c181273ba90b1` |
 | `actions/setup-python` | v7.1.0 | `6d4fd22b20465ccc0f7354476588e8df7c9ca0e0` |
+| `actions/upload-artifact` | v7.0.2 | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` |
 
-On 2026-12-03, `git ls-remote` showed that each release tag points to the
-listed commit. Dependabot proposes action updates as described in
+On 2026-12-03, `git ls-remote` showed that each release tag of
+`actions/checkout` and `actions/setup-python` points to the listed commit,
+and on 2026-12-08 that the tag of `actions/upload-artifact` does. Dependabot proposes action updates as described in
 [Dependabot updates](tooling.md#dependabot-updates). To update an action, by
 hand or in a Dependabot pull request, review its release notes, verify that
 the new tag resolves to the commit you pin, then update the SHA and the
@@ -295,8 +386,12 @@ run is not a CI result. Report it as local validation in the pull request.
   described in [updating the analyzers](#updating-the-analyzers).
 - The `smoke` check runs after a merge, so it cannot prevent a merge. The
   required pull request checks cover the same commands.
-- Integration and release workflows are outside the scope of these
-  workflows.
+- Full integration runs on one image per operating system, with the Core
+  smoke only on Linux and Windows x86-64. Other Core configurations, such
+  as Clang, x86, shared libraries, and macOS builds, are left to Core's own
+  CI. Its runs are not recorded automatically; see
+  [platforms and validation](integration.md#platforms-and-validation).
+- Release workflows are outside the scope of these workflows.
 
 [actionlint]: https://github.com/rhysd/actionlint
 [actionlint release]: https://github.com/rhysd/actionlint/releases/tag/v1.7.12

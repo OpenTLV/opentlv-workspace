@@ -1,0 +1,138 @@
+# SPDX-FileCopyrightText: 2026 Marek Cingel
+# SPDX-License-Identifier: MIT
+
+# Full integration of the reviewed pins. Checks out the pinned commits of
+# the managed repositories next to the workspace, runs both checkout
+# scenarios with scripts/run_full_integration.py, runs the Core smoke on
+# the platforms of Core's compiler matrix, and uploads every report. It
+# runs only when a maintainer starts it or another workflow of this
+# repository calls it, never on pull requests or pushes. The aggregate job
+# `full-integration` fails unless every platform passed. See docs/ci.md.
+name: Full integration
+
+on:
+  workflow_dispatch:
+    inputs:
+      core-smoke:
+        description: >-
+          Checkout scenario of the Core smoke on Linux and Windows, or none
+          for checkout provenance only
+        type: choice
+        options: [remote, sibling, none]
+        default: remote
+  workflow_call:
+    inputs:
+      core-smoke:
+        description: >-
+          Checkout scenario of the Core smoke on Linux and Windows: remote,
+          sibling, or none
+        type: string
+        default: remote
+
+permissions:
+  contents: read
+
+# Every run is kept: a run is never cancelled by another one.
+concurrency:
+  group: full-integration-${{ github.run_id }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  run:
+    name: full integration (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      # Every platform reports its own result, even after a failure.
+      fail-fast: false
+      matrix:
+        include:
+          # GCC 13 on Ubuntu 24.04 x64, a configuration of Core's CI.
+          - os: ubuntu-24.04
+            smoke: true
+            cc: gcc-13
+            cxx: g++-13
+          # MSVC v143 x64 with the default Visual Studio 2022 generator, a
+          # configuration of Core's CI.
+          - os: windows-2022
+            smoke: true
+            cc: ''
+            cxx: ''
+          # Core's CI does not build on macOS, so only checkout provenance.
+          - os: macos-15
+            smoke: false
+            cc: ''
+            cxx: ''
+    defaults:
+      run:
+        shell: bash
+        working-directory: opentlv-workspace
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: opentlv-workspace
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: '3.11'
+      - name: Check the repository inventory and integration manifest
+        run: python scripts/check_inventory.py
+      - name: Check out the pinned commits next to the workspace
+        id: siblings
+        run: python scripts/checkout_pinned_siblings.py
+      - name: Run full integration
+        id: full
+        # Run also when the sibling checkouts failed, so that the reports
+        # record why the sibling scenario fails.
+        if: ${{ !cancelled() && steps.siblings.outcome != 'skipped' }}
+        env:
+          CORE_SMOKE: ${{ inputs.core-smoke }}
+          SMOKE_SUPPORTED: ${{ matrix.smoke }}
+          MATRIX_CC: ${{ matrix.cc }}
+          MATRIX_CXX: ${{ matrix.cxx }}
+        run: |
+          options=()
+          case "$CORE_SMOKE" in
+            remote | sibling)
+              if [ "$SMOKE_SUPPORTED" = true ]; then
+                options=(--core-smoke "$CORE_SMOKE")
+              fi
+              ;;
+            none) ;;
+            *)
+              echo "error: core-smoke must be remote, sibling, or none, not '$CORE_SMOKE'" >&2
+              exit 2
+              ;;
+          esac
+          if [ -n "$MATRIX_CC" ]; then
+            export CC="$MATRIX_CC" CXX="$MATRIX_CXX"
+          fi
+          python scripts/run_full_integration.py "${options[@]}"
+      - name: Upload the reports
+        if: ${{ !cancelled() && steps.full.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: full-integration-${{ matrix.os }}
+          path: opentlv-workspace/build/integration/full/
+          if-no-files-found: error
+
+  full-integration:
+    name: full-integration
+    needs: run
+    # Run also when a platform failed, was cancelled, or was skipped, so
+    # that this check never passes or goes missing in those cases.
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every platform to pass
+        env:
+          RUN_RESULT: ${{ needs.run.result }}
+        run: |
+          echo "Full integration result: $RUN_RESULT"
+          test "$RUN_RESULT" = success

@@ -178,8 +178,9 @@ that leaves a gap records it, and the follow-up issue, in the pull request.
 Pinned integration was implemented in [#9], *Implement pinned repository
 integration*. Its tests were added in the same pull requests as the code,
 and the suite contains no placeholders for them. Full integration, the
-Core smoke, and the aggregated report belong to [#10] and are tested as
-described below.
+Core smoke, the aggregated report, and the pinned sibling checkouts of the
+Full integration workflow belong to [#10] and are tested as described
+below.
 
 Every area below has positive and negative tests. The module tests call
 the code directly, and `tests/test_check_integration.py` runs
@@ -243,6 +244,19 @@ format independently of `scripts/opentlv_workspace/core_smoke.py`.
 | Evidence | Both scenarios pass with a verified Core checkout and leave it unchanged. A missing or moved sibling is never built, a step that changes the source fails the smoke, a dirty workspace fails it while the steps still run, a manifest without a Core pin fails, and missing CMake gives `unavailable` only when every check passed. Repeated runs write the same report, every temporary directory is removed, and no report or log contains an absolute path of the test. | `test_core_smoke.py` |
 | End to end | A passing smoke exits with `0`, a failed step or a missing sibling with `1` and the end of the step's log, a usage error with `2`, and missing CMake with `3`. A report that cannot be written exits with `1`, and the default output is under the ignored `build/` directory. | `test_run_core_smoke.py` runs `scripts/run_core_smoke.py` against the pinned fixtures and the fake CMake. |
 
+[Pinned sibling checkouts](integration.md#pinned-sibling-checkouts) have
+two test modules. They fetch the pins from the fixture remotes:
+
+| Area | Required coverage | Tests |
+| --- | --- | --- |
+| Checkouts | Each pinned commit is checked out detached at its sibling path with the canonical `origin`, and the sibling scenario accepts the result. A failed checkout is kept and does not stop the next repository. The host checkout and the remotes do not change. | `test_pinned_siblings.py` |
+| Existing paths | An existing checkout, file, or directory, or a path that cannot be inspected, is reported, every such path is named, no Git command runs, and nothing changes. | `test_pinned_siblings.py` |
+| End to end | Prepared siblings let `scripts/run_full_integration.py` pass on a fresh host checkout, as in the hosted workflow. An existing sibling, a failed checkout, the refused HTTPS transport, and an invalid manifest exit with `1`, and a usage error with `2`. | `test_checkout_pinned_siblings.py` runs both scripts against the pinned fixtures. |
+
+The Full integration workflow itself is not run by the suite. The
+[workflow analyzers](ci.md#workflow-analyzers) check it, and its hosted
+runs are its validation.
+
 ### Limits of the offline tests
 
 The fixtures stand in for GitHub and the managed repositories, so the
@@ -251,8 +265,9 @@ suite does not exercise:
 - **HTTPS and real servers.** Remote checkouts are fetched over a fake SSH
   command from local bare repositories that allow fetching any reachable
   commit, as GitHub does. HTTPS fetches, credentials, proxies, and the
-  server's actual fetch-by-SHA support are not exercised. Checking the real
-  pins against GitHub belongs to a CI workflow in [#10].
+  server's actual fetch-by-SHA support are not exercised. The
+  [Full integration workflow](ci.md#full-integration) checks the real pins
+  against GitHub.
 - **Repository content.** Each fixture repository holds one commit with
   one file. Large fetches, long paths on Windows, Git LFS, submodule
   content, and line-ending conversion of the managed repositories are not
@@ -336,10 +351,11 @@ run reports two.
 ### Local runs
 
 Each run used `python scripts/run_tests.py --python <version>`, offline,
-from a checkout that contains this document. The suite has 479 tests.
+from a checkout that contains this document. The suite has 564 tests.
 
 | Date | Platform | Python | Git | Result |
 | --- | --- | --- | --- | --- |
+| 2026-12-08 | Windows 10 22H2 (10.0.19045), x86-64, NTFS | CPython 3.11.9 | 2.56.1.windows.1 | 559 passed, 5 skipped as expected |
 | 2026-12-07 | Windows 10 22H2 (10.0.19045), x86-64, NTFS | CPython 3.15.2 | 2.56.1.windows.1 | 474 passed, 5 skipped as expected |
 | 2026-12-07 | Windows 10 22H2 (10.0.19045), x86-64, NTFS | CPython 3.11.9 | 2.56.1.windows.1 | 474 passed, 5 skipped as expected |
 | 2026-12-07 | Ubuntu 26.04.1 LTS on WSL 2, x86-64, tmpfs temporary directory | CPython 3.14.4 | 2.53.0 | 477 passed, 2 skipped as expected |
@@ -356,8 +372,9 @@ from a checkout that contains this document. The suite has 479 tests.
 The Windows runs had no symbolic link privilege, so the symbolic link
 tests ran only on Linux. On Linux the checkout was on the Windows drive and
 the test fixtures in the Linux temporary directory `/tmp`, a tmpfs. The
-rows of 2026-12-04 record the earlier suite of 377 tests and the rows of
-2026-12-03 the suite of 215 tests; CPython 3.11 was
+rows of 2026-12-07 record the earlier suite of 479 tests, the rows of
+2026-12-04 the suite of 377 tests, and the rows of 2026-12-03 the suite
+of 215 tests; CPython 3.11 was
 no longer installed on the Linux system on 2026-12-04.
 
 ### Hosted matrix
