@@ -101,12 +101,9 @@ repos:
         language: system
         pass_filenames: false
         files: ^(repositories\.toml|opentlv\.code-workspace|integration\.toml|scripts/.*\.py)$
-      - id: unittest
-        name: Run workspace tests
-        entry: python -m unittest discover --start-directory tests --top-level-directory .
-        language: system
-        pass_filenames: false
-        files: ^(repositories\.toml|opentlv\.code-workspace|integration\.toml|(scripts|tests)/.*\.py)$
+      # The workspace tests are not a hook: the full suite takes minutes.
+      # Run them with python scripts/run_tests.py. The required Tests
+      # workflow runs them on every pull request. See docs/testing.md.
 
       # Licensing metadata. REUSE checks the whole repository, including
       # untracked files that Git does not ignore, so the hook ignores the
