@@ -16,7 +16,6 @@ from opentlv_workspace.bootstrap import Plan, Target
 from opentlv_workspace.checkouts import (
     CheckoutState,
     CheckoutStatus,
-    count,
     inspect_checkout,
     inspect_checkouts,
 )
@@ -399,7 +398,6 @@ class InspectCheckoutTest(unittest.TestCase):
             [status.state for status in statuses],
             [CheckoutState.EXISTING, CheckoutState.MISSING, CheckoutState.CONFLICT],
         )
-        self.assertEqual(count(statuses, CheckoutState.MISSING), 1)
 
 
 if __name__ == "__main__":

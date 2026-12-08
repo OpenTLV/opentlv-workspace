@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- Removed the unused `load_inventory`, `load_manifest`, `InventoryError`, and `ManifestError` helpers from the workspace scripts package; use `read_inventory` and `read_manifest`, which return the diagnostics instead of raising. (#86)
+
 ### Changed
 
 - Recorded the first hosted Full integration runs: the Core smoke passed with GCC 13 on Ubuntu 24.04 and MSVC v143 on Windows Server 2022, and a run with missing reports failed the `full-integration` check. The CI guide now states that macOS gets checkout provenance only. (#75)

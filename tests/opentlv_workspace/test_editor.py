@@ -14,7 +14,7 @@ from opentlv_workspace.editor import (
     expected_folders,
     validate_editor_workspace,
 )
-from opentlv_workspace.inventory import INVENTORY_FILE, Repository, load_inventory
+from opentlv_workspace.inventory import INVENTORY_FILE, Repository, read_inventory
 from tests.support import REPOSITORY_ROOT, write_text
 
 PREFIX = f"{WORKSPACE_FILE}: "
@@ -37,7 +37,7 @@ class RepositoryFilesTest(unittest.TestCase):
         self.assertEqual(expected_folders(REPOSITORIES), [HOST, GITHUB, OPENTLV])
 
     def test_repository_workspace_matches_repository_inventory(self) -> None:
-        repositories = load_inventory(REPOSITORY_ROOT / INVENTORY_FILE)
+        repositories = read_inventory(REPOSITORY_ROOT / INVENTORY_FILE).repositories
         path = REPOSITORY_ROOT / WORKSPACE_FILE
         diagnostics = check_editor_workspace(path, repositories)
         self.assertEqual([str(item) for item in diagnostics], [])

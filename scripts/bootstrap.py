@@ -28,16 +28,11 @@ from __future__ import annotations
 
 import argparse
 import sys
+from collections import Counter
 from pathlib import Path
 
-from opentlv_workspace import orchestration
 from opentlv_workspace.bootstrap import BootstrapError, Plan, Target, plan_bootstrap
-from opentlv_workspace.checkouts import (
-    CheckoutState,
-    CheckoutStatus,
-    count,
-    inspect_checkouts,
-)
+from opentlv_workspace.checkouts import CheckoutState, CheckoutStatus, inspect_checkouts
 from opentlv_workspace.orchestration import Outcome, RepositoryResult, run_bootstrap
 from opentlv_workspace.remotes import DEFAULT_TRANSPORT, Transport
 
@@ -113,11 +108,12 @@ def _dry_run(plan: Plan, statuses: tuple[CheckoutStatus, ...]) -> int:
     _print_header(plan)
     for status in statuses:
         _print_entry(status.target, _STATE_LABELS[status.state])
-    conflicts = count(statuses, CheckoutState.CONFLICT)
+    states = Counter(status.state for status in statuses)
+    conflicts = states[CheckoutState.CONFLICT]
     print(
         f"Resolved {len(statuses)} managed repositories: "
-        f"{count(statuses, CheckoutState.EXISTING)} existing, "
-        f"{count(statuses, CheckoutState.MISSING)} missing, "
+        f"{states[CheckoutState.EXISTING]} existing, "
+        f"{states[CheckoutState.MISSING]} missing, "
         f"{conflicts} conflicting; no files were changed."
     )
     for status in statuses:
@@ -139,7 +135,7 @@ def _bootstrap(plan: Plan, statuses: tuple[CheckoutStatus, ...]) -> int:
         results.append(result)
         # Clones can take long, so each outcome is shown as soon as it is known.
         _print_entry(result.target, _OUTCOME_LABELS[result.outcome], flush=True)
-    counts = {outcome: orchestration.count(results, outcome) for outcome in Outcome}
+    counts = Counter(result.outcome for result in results)
     print(
         f"Bootstrapped {len(results)} managed repositories: "
         f"{counts[Outcome.CLONED]} cloned, "
