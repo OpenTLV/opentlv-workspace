@@ -42,7 +42,10 @@ from opentlv_workspace.full_integration import (
 from opentlv_workspace.remotes import Transport
 from opentlv_workspace.selection import Scenario
 from tests.support import (
+    REPOSITORY_CHECKS,
+    SMOKE_STEPS,
     VALID_PINS,
+    WORKSPACE_CHECKS,
     make_host,
     manifest_text,
     report_violations,
@@ -55,14 +58,6 @@ OTHER_REVISION = "b" * 40
 PINS = (
     (".github", "github.com/OpenTLV/.github", "1" * 40),
     ("opentlv", "github.com/OpenTLV/opentlv", "2" * 40),
-)
-WORKSPACE_CHECKS = ("checkout", "revision", "hidden-changes", "clean-work-tree")
-REPOSITORY_CHECKS = (
-    "checkout",
-    "origin",
-    "revision",
-    "hidden-changes",
-    "clean-work-tree",
 )
 
 # Stands in for scripts/check_integration.py and scripts/run_core_smoke.py.
@@ -89,15 +84,6 @@ if plan["text"] is not None:
     report.write_text(plan["text"], encoding="utf-8")
 sys.exit(plan["exit"])
 """
-SMOKE_STEPS = (
-    "configure",
-    "build",
-    "install",
-    "examples-configure",
-    "examples-build",
-    "examples-test",
-    "examples-output",
-)
 
 
 def make_report(
@@ -255,6 +241,13 @@ SMOKE_EXITS = {"passed": 0, "failed": 1, "unavailable": 3}
 
 def smoke(status: str = "passed", **options: Any) -> tuple[int, dict[str, Any]]:
     return SMOKE_EXITS[status], make_smoke_report(status=status, **options)
+
+
+def result(
+    scenario: Scenario, report: dict[str, Any] | None, *problems: str
+) -> ScenarioResult:
+    """Return a scenario result that exited with 0 and was judged by hand."""
+    return ScenarioResult(scenario, Path(f"{scenario}.json"), 0, report, problems)
 
 
 class FakeCheckTest(unittest.TestCase):
@@ -883,6 +876,19 @@ class ReportProblemsTest(unittest.TestCase):
             ScenarioOutcome.REJECTED,
         )
 
+    def test_only_an_accepted_report_is_evidence(self) -> None:
+        report = make_report("remote")
+        accepted = result(Scenario.REMOTE, report)
+        self.assertIs(accepted.evidence, report)
+        self.assertTrue(accepted.accepted)
+        for rejected in (
+            result(Scenario.REMOTE, report, "bad"),
+            result(Scenario.REMOTE, None),
+        ):
+            with self.subTest(rejected=rejected):
+                self.assertIsNone(rejected.evidence)
+                self.assertFalse(rejected.accepted)
+
 
 class ReadPinsTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -906,21 +912,14 @@ class ReadPinsTest(unittest.TestCase):
 
 
 class CompareScenariosTest(unittest.TestCase):
-    def result(
-        self, scenario: Scenario, report: dict[str, Any] | None, *problems: str
-    ) -> ScenarioResult:
-        return ScenarioResult(scenario, Path(f"{scenario}.json"), 0, report, problems)
-
     def test_rejected_reports_are_not_compared(self) -> None:
-        sibling = self.result(Scenario.SIBLING, make_report("sibling"))
+        sibling = result(Scenario.SIBLING, make_report("sibling"))
         remote = make_report("remote", workspace_revision=OTHER_REVISION)
         self.assertEqual(
-            compare_scenarios([sibling, self.result(Scenario.REMOTE, remote, "bad")]),
-            [],
+            compare_scenarios([sibling, result(Scenario.REMOTE, remote, "bad")]), []
         )
         self.assertEqual(
-            compare_scenarios([sibling, self.result(Scenario.REMOTE, None, "none")]),
-            [],
+            compare_scenarios([sibling, result(Scenario.REMOTE, None, "none")]), []
         )
 
     def test_failed_reports_are_compared(self) -> None:
@@ -929,8 +928,8 @@ class CompareScenariosTest(unittest.TestCase):
         self.assertEqual(
             compare_scenarios(
                 [
-                    self.result(Scenario.SIBLING, sibling),
-                    self.result(Scenario.REMOTE, remote),
+                    result(Scenario.SIBLING, sibling),
+                    result(Scenario.REMOTE, remote),
                 ]
             ),
             [
@@ -941,11 +940,6 @@ class CompareScenariosTest(unittest.TestCase):
 
 
 class RepositoryCoverageTest(FakeCheckTest):
-    def result(
-        self, scenario: Scenario, report: dict[str, Any] | None, *problems: str
-    ) -> ScenarioResult:
-        return ScenarioResult(scenario, Path(f"{scenario}.json"), 0, report, problems)
-
     def verified(self, result: FullResult) -> dict[str, tuple[Scenario, ...]]:
         return {item.directory: item.verified for item in result.coverage}
 
@@ -1004,7 +998,7 @@ class RepositoryCoverageTest(FakeCheckTest):
     def test_unclassified_repository_fails_closed(self) -> None:
         pins = (*PINS, ("other", "github.com/OpenTLV/other", "4" * 40))
         results = [
-            self.result(scenario, make_report(scenario.value, pins=pins))
+            result(scenario, make_report(scenario.value, pins=pins))
             for scenario in SCENARIOS
         ]
         coverage, problems = repository_coverage(pins, results)
@@ -1044,7 +1038,7 @@ class RepositoryCoverageTest(FakeCheckTest):
         for report in tampered:
             with self.subTest(entry=report["repositories"][0]):
                 coverage, _ = repository_coverage(
-                    PINS, [self.result(Scenario.SIBLING, report)]
+                    PINS, [result(Scenario.SIBLING, report)]
                 )
                 self.assertEqual(coverage[0].verified, ())
 

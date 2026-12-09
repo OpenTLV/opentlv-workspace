@@ -49,10 +49,10 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from opentlv_workspace.core_smoke import (
     CMAKE_SOURCE,
@@ -155,16 +155,17 @@ class CoverageClass(StrEnum):
 
 
 @dataclass(frozen=True)
-class ScenarioResult:
-    """The run of one scenario and the evidence it left.
+class RunResult:
+    """The run of a check or of the Core smoke and the evidence it left.
 
-    ``returncode`` is the exit status of the check, or ``None`` if it was
-    not run. ``report`` is the parsed report if one was written and could
-    be read. ``problems`` lists why the evidence was rejected; a scenario
-    with no problems has a report whose status matches its exit status.
-    ``duration`` is how long the check ran, in seconds, or ``None`` if it
-    did not start. ``written`` tells whether a report was found when it was
-    read after the check, also one that could not be parsed.
+    ``scenario`` is the scenario that the run checked. ``returncode`` is
+    its exit status, or ``None`` if it was not run. ``report`` is the
+    parsed report if one was written and could be read. ``problems`` lists
+    why the evidence was rejected; a run with no problems has a report
+    whose status matches its exit status. ``duration`` is how long the run
+    took, in seconds, or ``None`` if it did not start. ``written`` tells
+    whether a report was found when it was read after the run, also one
+    that could not be parsed.
     """
 
     scenario: Scenario
@@ -176,9 +177,14 @@ class ScenarioResult:
     written: bool = False
 
     @property
+    def evidence(self) -> dict[str, Any] | None:
+        """The report if it can be used as evidence, otherwise ``None``."""
+        return None if self.problems else self.report
+
+    @property
     def accepted(self) -> bool:
         """Whether the report can be used as evidence."""
-        return self.report is not None and not self.problems
+        return self.evidence is not None
 
     @property
     def report_written(self) -> bool:
@@ -188,6 +194,11 @@ class ScenarioResult:
         so a later change to it cannot change the result.
         """
         return self.written or self.report is not None
+
+
+@dataclass(frozen=True)
+class ScenarioResult(RunResult):
+    """The run of the check of one scenario and the evidence it left."""
 
     @property
     def outcome(self) -> ScenarioOutcome:
@@ -200,41 +211,16 @@ class ScenarioResult:
 
 
 @dataclass(frozen=True)
-class SmokeResult:
-    """The run of the Core smoke and the evidence it left.
-
-    The fields mean the same as in :class:`ScenarioResult`, for the smoke
-    of ``scenario``.
-    """
-
-    scenario: Scenario
-    report_path: Path
-    returncode: int | None
-    report: dict[str, Any] | None
-    problems: tuple[str, ...] = ()
-    duration: float | None = None
-    written: bool = False
-
-    @property
-    def accepted(self) -> bool:
-        """Whether the report can be used as evidence."""
-        return self.report is not None and not self.problems
-
-    @property
-    def report_written(self) -> bool:
-        """Whether the run left a report, as found when it was read.
-
-        A parsed report was written. The file system is not checked again,
-        so a later change to it cannot change the result.
-        """
-        return self.written or self.report is not None
+class SmokeResult(RunResult):
+    """The run of the Core smoke in ``scenario`` and the evidence it left."""
 
     @property
     def outcome(self) -> SmokeOutcome:
         """Passed, failed, or unavailable as the report says, or rejected."""
-        if not self.accepted or self.report is None:
+        evidence = self.evidence
+        if evidence is None:
             return SmokeOutcome.REJECTED
-        return SmokeOutcome(self.report["status"])
+        return SmokeOutcome(evidence["status"])
 
 
 @dataclass(frozen=True)
@@ -562,19 +548,13 @@ def run_scenario(
     told apart from a new one.
     """
     path = report_path(output, scenario)
-    command = check_command(scenario, root, path, transport, git=git, script=script)
-    run = _run_evidence(command, path, "check", "scenario", script)
-    problems = run.problems
-    if run.report is not None and run.returncode is not None:
-        problems = report_problems(run.report, scenario, run.returncode, pins)
-    return ScenarioResult(
-        scenario,
-        path,
-        run.returncode,
-        run.report,
-        tuple(problems),
-        run.duration,
-        run.written,
+    return _run_evidence(
+        ScenarioResult(scenario, path, None, None),
+        check_command(scenario, root, path, transport, git=git, script=script),
+        script,
+        "check",
+        "scenario",
+        lambda report, returncode: report_problems(report, scenario, returncode, pins),
     )
 
 
@@ -596,80 +576,75 @@ def run_smoke(
     removed first, and the smoke does not run if it cannot be removed.
     """
     path = smoke_report_path(output)
-    command = smoke_command(
-        scenario, root, output, transport, git=git, cmake=cmake, script=script
-    )
-    run = _run_evidence(command, path, "smoke", "smoke", script)
-    problems = run.problems
-    if run.report is not None and run.returncode is not None:
-        problems = smoke_problems(run.report, scenario, run.returncode, pins)
-    return SmokeResult(
-        scenario,
-        path,
-        run.returncode,
-        run.report,
-        tuple(problems),
-        run.duration,
-        run.written,
+    return _run_evidence(
+        SmokeResult(scenario, path, None, None),
+        smoke_command(
+            scenario, root, output, transport, git=git, cmake=cmake, script=script
+        ),
+        script,
+        "smoke",
+        "smoke",
+        lambda report, returncode: smoke_problems(report, scenario, returncode, pins),
     )
 
 
-@dataclass(frozen=True)
-class _Run:
-    """What running a check or the smoke left, before its report is judged.
-
-    ``returncode`` is ``None`` if the command did not run. ``report`` is
-    ``None`` if none can be read, and ``problems`` says why the evidence is
-    rejected so far. ``duration`` is how long the command ran, in seconds,
-    and ``written`` whether a report was found when it was read.
-    """
-
-    returncode: int | None
-    report: dict[str, Any] | None
-    problems: list[str]
-    duration: float | None = None
-    written: bool = False
+_Result = TypeVar("_Result", bound=RunResult)
 
 
 def _run_evidence(
-    command: list[str], path: Path, name: str, subject: str, script: Path
-) -> _Run:
-    """Remove the old report at ``path``, run ``command``, and read the new one.
+    result: _Result,
+    command: list[str],
+    script: Path,
+    name: str,
+    subject: str,
+    judge: Callable[[dict[str, Any], int], list[str]],
+) -> _Result:
+    """Remove the old report of ``result``, run ``command``, and judge the new one.
 
-    ``name`` names the command, ``subject`` what it checks, and ``script``
-    the script that it runs, in the problems. The problems never name
-    ``path``, which a caller reports with them.
+    ``result`` names the scenario and the report path of a run that has not
+    started; the returned copy records what the run left. ``judge`` returns
+    the problems of a report that could be read, for the exit status of
+    the run. ``name`` names the command, ``subject`` what it checks, and
+    ``script`` the script that it runs, in the problems. The problems never
+    name the report path, which a caller reports with them.
     """
     try:
-        remove_report(path)
+        remove_report(result.report_path)
     except OSError as error:
-        return _Run(
-            None,
-            None,
-            [
+        return replace(
+            result,
+            problems=(
                 f"the report of an earlier run cannot be removed: "
-                f"{_reason(error)}; the {subject} was not run"
-            ],
+                f"{_reason(error)}; the {subject} was not run",
+            ),
         )
     started = time.monotonic()
     try:
         completed = subprocess.run(command, stdin=subprocess.DEVNULL, check=False)
     except OSError as error:
-        return _Run(
-            None, None, [f"the {name} {script} cannot be started: {_reason(error)}"]
+        return replace(
+            result,
+            problems=(f"the {name} {script} cannot be started: {_reason(error)}",),
         )
     duration = time.monotonic() - started
     returncode = completed.returncode
-    report, problem = read_report(path)
+    report, problem = read_report(result.report_path)
     if report is None:
-        return _Run(
-            returncode,
-            None,
-            [f"{problem}; the {name} exited with status {returncode}"],
-            duration,
-            problem != NO_REPORT,
+        return replace(
+            result,
+            returncode=returncode,
+            problems=(f"{problem}; the {name} exited with status {returncode}",),
+            duration=duration,
+            written=problem != NO_REPORT,
         )
-    return _Run(returncode, report, [], duration, True)
+    return replace(
+        result,
+        returncode=returncode,
+        report=report,
+        problems=tuple(judge(report, returncode)),
+        duration=duration,
+        written=True,
+    )
 
 
 def read_report(path: Path) -> tuple[dict[str, Any] | None, str | None]:
@@ -748,26 +723,23 @@ def compare_scenarios(results: Sequence[ScenarioResult]) -> list[str]:
     pins, so their reports must record the same workspace revision and the
     same pinned repositories, whatever else they found.
     """
-    usable = [
-        result
+    usable = {
+        result.scenario.value: result.evidence
         for result in results
-        if result.report is not None and not result.problems
-    ]
+        if result.evidence is not None
+    }
     if len(usable) < 2:
         return []
     problems: list[str] = []
     revisions = {
-        result.scenario.value: result.report["workspace"]["revision"]
-        for result in usable
-        if result.report is not None
+        name: report["workspace"]["revision"] for name, report in usable.items()
     }
     if len(set(revisions.values())) > 1:
         found = ", ".join(
             f"{name} {revision or 'none'}" for name, revision in revisions.items()
         )
         problems.append(f"the scenarios record different workspace revisions ({found})")
-    pins = {result.scenario.value: _pins(result.report) for result in usable}
-    if len(set(pins.values())) > 1:
+    if len({_pins(report) for report in usable.values()}) > 1:
         problems.append(
             "the scenarios record different pinned repositories or revisions"
         )
@@ -878,13 +850,14 @@ def compare_smoke(
     its report must record the workspace revision that their usable reports
     record. A smoke report left from another revision is thereby stale.
     """
-    if smoke is None or smoke.report is None or not smoke.accepted:
+    evidence = None if smoke is None else smoke.evidence
+    if evidence is None:
         return []
-    found = smoke.report["workspace"]["revision"]
+    found = evidence["workspace"]["revision"]
     revisions = {
-        result.report["workspace"]["revision"]
+        result.evidence["workspace"]["revision"]
         for result in results
-        if result.report is not None and result.accepted
+        if result.evidence is not None
     }
     if revisions and revisions != {found}:
         recorded = ", ".join(sorted(item or "none" for item in revisions))
@@ -922,9 +895,9 @@ def repository_coverage(
     if pins is None:
         return (), []
     accepted = [
-        result
+        (result.scenario, result.evidence)
         for result in results
-        if result.report is not None and not result.problems
+        if result.evidence is not None
     ]
     outcome = SmokeOutcome.NOT_REQUESTED if smoke is None else smoke.outcome
     coverage = []
@@ -938,10 +911,9 @@ def repository_coverage(
                 f"that adds it to {INVENTORY_FILE}"
             )
         verified = tuple(
-            result.scenario
-            for result in accepted
-            if result.report is not None
-            and _verifies(result.report, directory, repository, revision)
+            scenario
+            for scenario, report in accepted
+            if _verifies(report, directory, repository, revision)
         )
         coverage.append(
             RepositoryCoverage(
@@ -1177,9 +1149,7 @@ def _checks_problem(checks: object, names: tuple[str, ...]) -> str | None:
     return None
 
 
-def _pins(report: dict[str, Any] | None) -> Pins:
-    if report is None:
-        return ()
+def _pins(report: dict[str, Any]) -> Pins:
     return tuple(
         (
             entry["directory"],

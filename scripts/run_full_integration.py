@@ -39,10 +39,9 @@ from opentlv_workspace.full_integration import (
     SCENARIOS,
     SMOKE_DIRECTORY,
     FullResult,
+    RunResult,
     ScenarioOutcome,
-    ScenarioResult,
     SmokeOutcome,
-    SmokeResult,
     remove_report,
     run_full_integration,
 )
@@ -255,7 +254,7 @@ def _print_coverage(result: FullResult) -> None:
         print(f"  {item.directory} ({item.repository}): {item.summary}")
 
 
-def _describe(result: ScenarioResult | SmokeResult) -> str:
+def _describe(result: RunResult) -> str:
     ran = "not run" if result.returncode is None else f"exit status {result.returncode}"
     report = (
         f"report {result.report_path}"

@@ -43,8 +43,8 @@ from opentlv_workspace.full_integration import (
     SMOKE_DIRECTORY,
     FullResult,
     RepositoryCoverage,
+    RunResult,
     ScenarioResult,
-    SmokeResult,
 )
 from opentlv_workspace.provenance import RunStatus, make_redactor
 from opentlv_workspace.remotes import Transport
@@ -123,19 +123,23 @@ def _workspace_revision(result: FullResult) -> str | None:
     ``None`` if no accepted report records one, or if they disagree, which
     full integration reports as a problem.
     """
-    reports = [item.report for item in _accepted(result)]
-    revisions = {report["workspace"]["revision"] for report in reports}
+    revisions = {
+        run.evidence["workspace"]["revision"]
+        for _, run in _runs(result)
+        if run.evidence is not None
+    }
     if len(revisions) != 1:
         return None
     return revisions.pop()
 
 
-def _accepted(result: FullResult) -> list[ScenarioResult | SmokeResult]:
-    runs: list[ScenarioResult | SmokeResult] = [
-        item for item in result.scenarios if item.accepted
+def _runs(result: FullResult) -> list[tuple[str, RunResult]]:
+    """Return the name and result of each scenario and a requested smoke."""
+    runs: list[tuple[str, RunResult]] = [
+        (item.scenario.value, item) for item in result.scenarios
     ]
-    if result.smoke is not None and result.smoke.accepted:
-        runs.append(result.smoke)
+    if result.smoke is not None:
+        runs.append((SMOKE_RUN, result.smoke))
     return runs
 
 
@@ -162,7 +166,7 @@ def _smoke_run(result: FullResult, output: Path) -> dict[str, Any]:
     }
 
 
-def _report(item: ScenarioResult | SmokeResult, output: Path) -> str | None:
+def _report(item: RunResult, output: Path) -> str | None:
     """Return the path of the report that ``item`` wrote, relative to ``output``.
 
     ``None`` if the run did not start, so that a report of an earlier run is
@@ -175,21 +179,20 @@ def _report(item: ScenarioResult | SmokeResult, output: Path) -> str | None:
 
 
 def _repository_entry(item: RepositoryCoverage, result: FullResult) -> dict[str, Any]:
-    actual: dict[str, str | None] = {scenario.value: None for scenario in SCENARIOS}
-    for run in result.scenarios:
-        if run.report is not None and run.accepted:
-            actual[run.scenario.value] = _actual_revision(
-                run.report["repositories"], item.directory
-            )
-    smoke = result.smoke
-    repository = (
-        None
-        if smoke is None or not smoke.accepted or smoke.report is None
-        else (smoke.report["repository"])
+    actual: dict[str, str | None] = dict.fromkeys(
+        (*(scenario.value for scenario in SCENARIOS), SMOKE_RUN)
     )
-    actual[SMOKE_RUN] = (
-        None if repository is None else _actual_revision([repository], item.directory)
-    )
+    for name, run in _runs(result):
+        report = run.evidence
+        if report is None:
+            continue
+        if name != SMOKE_RUN:
+            entries = report["repositories"]
+        elif report["repository"] is not None:
+            entries = [report["repository"]]
+        else:
+            entries = []
+        actual[name] = _actual_revision(entries, item.directory)
     return {
         "directory": item.directory,
         "repository": item.repository,
@@ -220,18 +223,13 @@ def _problems(
     so a path that a report left in place is never repeated.
     """
     problems: list[dict[str, Any]] = []
-    runs: list[tuple[str, ScenarioResult | SmokeResult]] = [
-        (item.scenario.value, item) for item in result.scenarios
-    ]
-    if result.smoke is not None:
-        runs.append((SMOKE_RUN, result.smoke))
-    for name, run in runs:
-        if run.report is not None and run.accepted:
+    for name, run in _runs(result):
+        if run.evidence is not None:
             problems.extend(
                 _problem(
                     name, item["source"], item["location"], item["message"], redact
                 )
-                for item in run.report["problems"]
+                for item in run.evidence["problems"]
             )
         else:
             location = _relative(run.report_path, output)
