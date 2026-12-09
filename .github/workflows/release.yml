@@ -108,9 +108,11 @@ jobs:
           test "$REMOTE_RESULT" = success
           test "$SIBLING_RESULT" = success
           test "$CANDIDATE_SHA" = "$GITHUB_SHA"
+      # Check out the commit of the run, which the step above requires to be
+      # the captured candidate, so that only that commit's code runs here.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          ref: ${{ needs.candidate.outputs.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
