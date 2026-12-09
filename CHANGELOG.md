@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Corrected stale statements in the contributor documentation, such as the test count, the pinned actions, and the test fixture layout, and replaced repeated setup instructions with links to the development guide. (#90)
 - `ScenarioResult` and `SmokeResult` now share the `RunResult` base class, whose `evidence` property returns only accepted reports, and `python -m tests.test_support` now runs every report format test. (#88)
 - Recorded the first hosted Full integration runs: the Core smoke passed with GCC 13 on Ubuntu 24.04 and MSVC v143 on Windows Server 2022, and a run with missing reports failed the `full-integration` check. The CI guide now states that macOS gets checkout provenance only. (#75)
 - The pre-commit hooks no longer run the workspace tests, so a commit that changes Python takes seconds instead of minutes. Run the tests with `python scripts/run_tests.py`; the required `tests` check still runs them on every pull request. (#81)

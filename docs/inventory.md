@@ -341,11 +341,10 @@ python scripts/check_inventory.py
 
 The script uses only the Python standard library, reads only
 `repositories.toml`, `opentlv.code-workspace`, and `integration.toml` in
-the host checkout, and
-needs no network access and no managed checkouts. It finds the host
-checkout from its own location, so it gives the same result from any
-working directory, and it compares entries with the actual host directory
-name. Pass `--root <path>` to check another host checkout.
+the host checkout, and needs no network access and no managed checkouts.
+It finds the host checkout from its own location, so it gives the same
+result from any working directory, and it compares entries with the actual
+host directory name. Pass `--root <path>` to check another host checkout.
 
 The script prints one line for each problem, naming the file, the entry or
 root, and the rule that failed, and reports every problem in one run. The

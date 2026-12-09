@@ -267,8 +267,9 @@ A `macos-15` job can wait for a runner, as described in
 ## Check names
 
 The job names `quality`, `tests`, `workflow-analyzers`, and
-`full-integration` are the check names that GitHub reports. Keep them stable: renaming a job changes the check name and
-breaks any ruleset that requires it. The matrix job names change with the
+`full-integration` are the check names that GitHub reports. Keep them
+stable: renaming a job changes the check name and breaks any ruleset that
+requires it. The matrix job names change with the
 matrix, so a ruleset requires the aggregate `tests` check, never a single
 combination. CodeQL reports its own checks outside these workflows; see
 [CodeQL code scanning](governance.md#codeql-code-scanning).
@@ -320,7 +321,7 @@ A failing check fails its job, and a failing job fails the workflow run:
 | Token permissions | `contents: read` at the workflow level; no job requests more, and no job uses OIDC or secrets. Only the online zizmor step receives the read-only `GITHUB_TOKEN`, as `GH_TOKEN`, and it runs only for pushes to `main`. A workflow that calls Full integration cannot give it more |
 | Checkout credentials | `persist-credentials: false`, so later steps cannot use the token |
 | Checked-out commit | `ref: ${{ github.sha }}`, the exact commit that triggered the run |
-| Action pins | `actions/checkout` and `actions/setup-python` pinned to full commit SHAs, with the release tag in a comment |
+| Action pins | Every action pinned to a full commit SHA, with the release tag in a comment; see [action pins](#action-pins) |
 | Untrusted input | No pull request title, body, branch name, or other event value is expanded into a shell command. Matrix values and the `core-smoke` input reach `run` scripts through environment variables, and an unknown `core-smoke` value fails the job |
 | Triggers | `pull_request` runs contributor code without secrets or write access; `pull_request_target` and `workflow_run` are not used. Full integration runs only on `workflow_dispatch` and `workflow_call` |
 | Timeouts | Ten minutes per `quality` and `workflow-analyzers` job, 15 minutes per matrix combination, five minutes for the aggregate `tests` and `full-integration` jobs, and 60 minutes per Full integration platform |
@@ -342,7 +343,8 @@ token with write access to a job that runs pull request code.
 
 On 2026-12-03, `git ls-remote` showed that each release tag of
 `actions/checkout` and `actions/setup-python` points to the listed commit,
-and on 2026-12-08 that the tag of `actions/upload-artifact` does. Dependabot proposes action updates as described in
+and on 2026-12-08 that the tag of `actions/upload-artifact` does.
+Dependabot proposes action updates as described in
 [Dependabot updates](tooling.md#dependabot-updates). To update an action, by
 hand or in a Dependabot pull request, review its release notes, verify that
 the new tag resolves to the commit you pin, then update the SHA and the

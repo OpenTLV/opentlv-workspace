@@ -270,16 +270,18 @@ checkout is valid.
 - `python scripts/bootstrap.py --dry-run` checks an existing workspace
   without network access. It exits with `0` when every path is missing or
   a valid checkout.
-- The bootstrap tests run offline against temporary Git repositories. They
-  ignore your Git configuration and credentials, refuse remotes other than
-  local paths, and never inspect or change your managed checkouts:
+- The bootstrap tests are part of the workspace test suite and run offline
+  against temporary Git repositories. They ignore your Git configuration
+  and credentials, refuse remotes other than local paths, and never inspect
+  or change your managed checkouts. Run the suite, which also checks the
+  skips, with:
 
   ```sh
-  python -m unittest discover --start-directory tests --top-level-directory .
+  python scripts/run_tests.py
   ```
 
-- `python scripts/run_tests.py` runs these tests together with the rest
-  of the suite and also checks the skips. The pre-commit
+  [Running the suite](testing.md#running-the-suite) shows how to run only
+  some of the tests. The pre-commit
   [local checks](development.md#run-the-local-checks) do not run the tests.
 
 To try a full bootstrap without touching your own workspace, clone the host
