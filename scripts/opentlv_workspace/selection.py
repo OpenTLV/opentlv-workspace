@@ -96,11 +96,11 @@ class Component:
 class IntegrationPlan:
     """The resolved inputs of pinned integration.
 
-    ``components`` holds one entry per inventory entry, in inventory order.
+    ``components`` holds one entry per inventory entry, in inventory order,
+    with the remote URL of the chosen transport.
     """
 
     host: Path
-    transport: Transport
     git: Git
     components: tuple[Component, ...]
 
@@ -141,11 +141,6 @@ class Selection:
     scenario: Scenario
     directory: Path
     checkouts: tuple[SelectedCheckout, ...]
-
-    @property
-    def valid(self) -> bool:
-        """Whether every checkout can be used."""
-        return all(checkout.problem is None for checkout in self.checkouts)
 
     @property
     def diagnostics(self) -> tuple[Diagnostic, ...]:
@@ -201,7 +196,7 @@ def plan_integration(
     if diagnostics or found is None:
         raise IntegrationError(diagnostics)
     components = pair_pins(inventory.repositories, manifest.pins, transport)
-    return IntegrationPlan(host, transport, found, components)
+    return IntegrationPlan(host, found, components)
 
 
 def pair_pins(
@@ -316,7 +311,7 @@ def checkout_pinned(component: Component, path: Path, git: Git) -> SelectedCheck
     if not path.is_absolute():
         raise ValueError(f"the checkout path {path} is not absolute")
     if path_exists(path):
-        return _unusable(
+        return SelectedCheckout(
             component,
             path,
             "already exists and was not changed; the remote scenario checks "
@@ -365,10 +360,10 @@ def checkout_pinned(component: Component, path: Path, git: Git) -> SelectedCheck
                 executable, directory, *options, *args, timeout=timeout
             )
         except GitError as error:
-            return _unusable(component, path, f"cannot be checked out: {error}")
+            return SelectedCheckout(component, path, f"cannot be checked out: {error}")
         if result.returncode != 0:
             hint = _FETCH_HINT if name == "fetch" else ""
-            return _unusable(
+            return SelectedCheckout(
                 component,
                 path,
                 f"cannot be checked out at {revision}: git {name} failed with "
@@ -463,7 +458,3 @@ def _remove_read_only(
 ) -> None:
     os.chmod(path, stat.S_IWRITE)
     function(path)
-
-
-def _unusable(component: Component, path: Path, problem: str) -> SelectedCheckout:
-    return SelectedCheckout(component, path, problem)

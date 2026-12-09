@@ -17,11 +17,9 @@ from typing import Any
 from tests.support import (
     REPOSITORY_ROOT,
     SYSTEM_GIT,
-    VALID_ENTRIES,
     commit_all,
     isolate_git,
     make_pinned_workspace,
-    manifest_text,
     report_violations,
     run_git,
     snapshot,
@@ -29,7 +27,6 @@ from tests.support import (
 )
 
 SCRIPT = REPOSITORY_ROOT / "scripts" / "check_integration.py"
-UNKNOWN_COMMIT = "3" * 40
 
 
 def run(
@@ -103,22 +100,6 @@ class CheckIntegrationScriptTest(unittest.TestCase):
             item for item in report["repositories"] if item["directory"] == directory
         )
 
-    def pin(self, directory: str, revision: str) -> None:
-        """Commit a host manifest that pins ``directory`` to ``revision``."""
-        pins = [
-            {
-                **{key: item[key] for key in ("host", "owner", "name")},
-                "revision": (
-                    revision
-                    if item["directory"] == directory
-                    else self.workspace.revisions[item["name"]]
-                ),
-            }
-            for item in VALID_ENTRIES
-        ]
-        write_text(self.host / "integration.toml", manifest_text(pins))
-        commit_all(self.host, f"Pin {directory} to {revision}")
-
     def test_verified_siblings_exit_zero_with_a_report(self) -> None:
         self.workspace.make_siblings()
         before = snapshot(self.workspace.parent)
@@ -136,33 +117,48 @@ class CheckIntegrationScriptTest(unittest.TestCase):
         )
         self.assertIn(f"Report: {self.report}", result.stdout)
 
-    def test_verified_remote_checkouts_exit_zero(self) -> None:
-        result, report = self.check("remote")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(report["status"], "passed")
-        self.assertEqual(report["scenario"], "remote")
-        self.assertEqual(
-            [item["actual"]["revision"] for item in report["repositories"]],
-            [self.workspace.revisions[".github"], self.workspace.revisions["opentlv"]],
-        )
-        self.assertIn(", removed", result.stdout)
-
-    def test_failed_checkout_exits_one_with_actionable_evidence(self) -> None:
+    def test_failed_checkouts_exit_one_with_actionable_evidence(self) -> None:
+        # test_verification.py covers each failure; this run checks how the
+        # script reports two of them.
         paths = self.workspace.make_siblings()
-        write_text(paths["opentlv"] / "README.md", "changed\n")
+        run_git(
+            "remote",
+            "set-url",
+            "origin",
+            "git@github.com:Fork/.github.git",
+            cwd=paths[".github"],
+        )
+        write_text(paths["opentlv"] / "newer.txt", "newer\n")
+        newer = commit_all(paths["opentlv"], "Add a newer commit")
         before = snapshot(self.workspace.parent)
         result, report = self.check("sibling")
         self.assertEqual(result.returncode, 1)
         self.assertEqual(snapshot(self.workspace.parent), before)
         self.assertEqual(report["status"], "failed")
+        github = self.entry(report, ".github")
+        self.assertEqual(github["actual"]["repository"], "github.com/Fork/.github")
+        self.assertEqual(github["checks"]["origin"], "failed")
+        opentlv = self.entry(report, "opentlv")
+        self.assertEqual(
+            opentlv["expected"]["revision"], self.workspace.revisions["opentlv"]
+        )
+        self.assertEqual(opentlv["actual"]["revision"], newer)
+        self.assertEqual(opentlv["checks"]["revision"], "failed")
+        self.assertEqual(
+            [item["source"] for item in report["problems"]],
+            ["github.com/OpenTLV/.github", "github.com/OpenTLV/opentlv"],
+        )
+        self.assertIn(f"actual: {newer}", result.stdout)
+        self.assertIn("0 verified, 2 failed", result.stdout)
         self.assertIn(
-            f"error: github.com/OpenTLV/opentlv: {paths['opentlv']}: has "
-            "uncommitted changes",
+            f"error: github.com/OpenTLV/.github: {paths['.github']}: ", result.stderr
+        )
+        self.assertIn(
+            f"error: github.com/OpenTLV/opentlv: {paths['opentlv']}: is at {newer}, "
+            "not at the pinned commit",
             result.stderr,
         )
-        self.assertIn("1 problem(s) found", result.stderr)
-        self.assertIn("1 verified, 1 failed", result.stdout)
-        self.assertEqual(report["problems"][0]["source"], "github.com/OpenTLV/opentlv")
+        self.assertIn("2 problem(s) found", result.stderr)
 
     def test_missing_checkouts_are_reported_not_cloned(self) -> None:
         result, report = self.check("sibling")
@@ -215,74 +211,6 @@ class CheckIntegrationScriptTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(report["workspace"]["revision"], revision)
 
-    def test_wrong_origin_exits_one_and_records_the_found_repository(self) -> None:
-        paths = self.workspace.make_siblings()
-        run_git(
-            "remote",
-            "set-url",
-            "origin",
-            "git@github.com:Fork/opentlv.git",
-            cwd=paths["opentlv"],
-        )
-        before = snapshot(self.workspace.parent)
-        result, report = self.check("sibling")
-        self.assertEqual(result.returncode, 1)
-        self.assertEqual(snapshot(self.workspace.parent), before)
-        opentlv = self.entry(report, "opentlv")
-        self.assertEqual(opentlv["status"], "failed")
-        self.assertEqual(opentlv["actual"]["repository"], "github.com/Fork/opentlv")
-        self.assertEqual(opentlv["checks"]["origin"], "failed")
-        self.assertIn(
-            f"error: github.com/OpenTLV/opentlv: {paths['opentlv']}: ", result.stderr
-        )
-        self.assertEqual(self.entry(report, ".github")["status"], "verified")
-
-    def test_other_revision_exits_one_and_records_the_actual_commit(self) -> None:
-        paths = self.workspace.make_siblings()
-        write_text(paths["opentlv"] / "newer.txt", "newer\n")
-        newer = commit_all(paths["opentlv"], "Add a newer commit")
-        before = snapshot(self.workspace.parent)
-        result, report = self.check("sibling")
-        self.assertEqual(result.returncode, 1)
-        self.assertEqual(snapshot(self.workspace.parent), before)
-        opentlv = self.entry(report, "opentlv")
-        self.assertEqual(
-            opentlv["expected"]["revision"], self.workspace.revisions["opentlv"]
-        )
-        self.assertEqual(opentlv["actual"]["revision"], newer)
-        self.assertEqual(opentlv["checks"]["revision"], "failed")
-        self.assertIn(f"actual: {newer}", result.stdout)
-        self.assertIn(f"is at {newer}, not at the pinned commit", result.stderr)
-
-    def test_remote_run_removes_its_checkouts_and_changes_nothing_else(
-        self,
-    ) -> None:
-        self.workspace.make_siblings()
-        before = {
-            path: snapshot(path)
-            for path in (self.workspace.parent, self.workspace.remotes)
-        }
-        result, report = self.check("remote")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(report["status"], "passed")
-        self.assertEqual(
-            {path: snapshot(path) for path in before}, before, "checkouts changed"
-        )
-        # The checkouts were created in the temporary directory, which
-        # check() has found empty again.
-        self.assertIn(f"Checkouts: {self.temporary}{os.sep}", result.stdout)
-
-    def test_unknown_pinned_commit_fails_the_remote_run(self) -> None:
-        self.pin("opentlv", UNKNOWN_COMMIT)
-        result, report = self.check("remote")
-        self.assertEqual(result.returncode, 1)
-        self.assertEqual(self.entry(report, ".github")["status"], "verified")
-        opentlv = self.entry(report, "opentlv")
-        self.assertEqual(opentlv["status"], "failed")
-        self.assertEqual(opentlv["actual"], {"repository": None, "revision": None})
-        self.assertIn("git fetch failed", opentlv["problem"])
-        self.assertIn("1 verified, 1 failed", result.stdout)
-
     def test_https_remote_run_never_contacts_a_server(self) -> None:
         # HTTPS is the default transport. The isolated Git refuses it, so the
         # fetch fails without a connection, as it would without network.
@@ -296,8 +224,7 @@ class CheckIntegrationScriptTest(unittest.TestCase):
         self.assertNotIn("https://", result.stdout + result.stderr)
 
     def test_invalid_manifest_exits_one_and_still_writes_a_report(self) -> None:
-        self.workspace.make_siblings()
-        self.pin("opentlv", "main")
+        self.workspace.pin({"opentlv": "main"})
         result, report = self.check("sibling")
         self.assertEqual(result.returncode, 1)
         self.assertEqual(report["workspace"]["status"], "verified")
@@ -310,11 +237,23 @@ class CheckIntegrationScriptTest(unittest.TestCase):
 
     def test_both_scenarios_report_the_same_checkouts(self) -> None:
         self.workspace.make_siblings()
+        before = {
+            path: snapshot(path)
+            for path in (self.workspace.parent, self.workspace.remotes)
+        }
         sibling_result, sibling = self.check("sibling")
         remote_result, remote = self.check("remote")
         self.assertEqual(sibling_result.returncode, 0, sibling_result.stderr)
         self.assertEqual(remote_result.returncode, 0, remote_result.stderr)
+        self.assertEqual(remote["status"], "passed")
         self.assertEqual({**sibling, "scenario": "remote"}, remote)
+        # The remote run created its checkouts in the temporary directory,
+        # which check() has found empty again, and changed nothing else.
+        self.assertEqual(
+            {path: snapshot(path) for path in before}, before, "checkouts changed"
+        )
+        self.assertIn(f"Checkouts: {self.temporary}{os.sep}", remote_result.stdout)
+        self.assertIn(", removed", remote_result.stdout)
 
     def test_usage_errors_exit_two(self) -> None:
         for args in (

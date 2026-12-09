@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- Removed the `verify_checkout` and `path_redactor` wrappers, `Selection.valid`, and `IntegrationPlan.transport` from the workspace scripts package; call `verify` and `make_redactor` directly. (#87)
 - Removed the unused `load_inventory`, `load_manifest`, `InventoryError`, and `ManifestError` helpers from the workspace scripts package; use `read_inventory` and `read_manifest`, which return the diagnostics instead of raising. (#86)
 
 ### Changed

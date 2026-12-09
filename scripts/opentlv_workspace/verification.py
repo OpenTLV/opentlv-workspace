@@ -177,11 +177,6 @@ def verify(target: Target, revision: str, git: Path) -> Verification:
     return Verification(conflict, failed, origin, actual)
 
 
-def verify_checkout(target: Target, revision: str, git: Path) -> CheckoutStatus:
-    """Verify the checkout of ``target``; see :func:`verify`."""
-    return verify(target, revision, git).status
-
-
 def read_head(path: Path, git: Path, advice: str) -> tuple[str | None, str | None]:
     """Return the commit at ``HEAD`` of the checkout ``path``, or a problem.
 

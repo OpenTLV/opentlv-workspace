@@ -19,11 +19,9 @@ from opentlv_workspace.selection import plan_integration, select_siblings
 from tests.support import (
     SYSTEM_GIT,
     VALID_ENTRIES,
-    commit_all,
     isolate_git,
     make_checkout,
     make_pinned_workspace,
-    manifest_text,
     run_git,
     snapshot,
     write_text,
@@ -64,7 +62,7 @@ class CheckoutPinnedSiblingsTest(unittest.TestCase):
                 )
         # The sibling scenario accepts the new checkouts as they are.
         siblings = select_siblings(self.plan())
-        self.assertTrue(siblings.valid, siblings.diagnostics)
+        self.assertEqual(siblings.diagnostics, ())
 
     def test_existing_path_stops_everything_and_changes_nothing(self) -> None:
         existing = make_checkout(self.parent / "opentlv")
@@ -114,20 +112,7 @@ class CheckoutPinnedSiblingsTest(unittest.TestCase):
         self.assertFalse((self.parent / "opentlv").exists())
 
     def test_failure_is_kept_and_the_others_continue(self) -> None:
-        host = self.workspace.host
-        pins = [
-            {
-                **{key: item[key] for key in ("host", "owner", "name")},
-                "revision": (
-                    UNKNOWN_COMMIT
-                    if item["name"] == ".github"
-                    else self.workspace.revisions[item["name"]]
-                ),
-            }
-            for item in VALID_ENTRIES
-        ]
-        write_text(host / "integration.toml", manifest_text(pins))
-        commit_all(host, "Pin an unknown commit")
+        self.workspace.pin({".github": UNKNOWN_COMMIT})
         result = checkout_pinned_siblings(self.plan())
         self.assertTrue(result.created)
         self.assertFalse(result.valid)

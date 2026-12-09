@@ -137,6 +137,11 @@ checkouts, and the contributor's home directory.
   `remotes=` to `isolate_git()` to serve SSH remotes of the form
   `git@<host>:<owner>/<name>.git` from those bare repositories. HTTPS and
   Git protocol remotes are always refused, so no test contacts a server.
+- **Pinned workspaces.** `make_pinned_workspace()` creates a remote for
+  each of `VALID_ENTRIES` and a committed host whose manifest pins their
+  commits. Its `make_siblings()` clones the sibling checkouts, and `pin()`
+  commits a manifest with other pins, such as an unknown commit or a
+  branch.
 - **Checking for changes.** Take a `snapshot()` or `tree()` of a directory
   before and after the code under test, and compare them to prove that
   nothing was created, removed, or changed. Run a script with `python -B`
@@ -251,7 +256,7 @@ two test modules. They fetch the pins from the fixture remotes:
 | --- | --- | --- |
 | Checkouts | Each pinned commit is checked out detached at its sibling path with the canonical `origin`, and the sibling scenario accepts the result. A failed checkout is kept and does not stop the next repository. The host checkout and the remotes do not change. | `test_pinned_siblings.py` |
 | Existing paths | An existing checkout, file, or directory, or a path that cannot be inspected, is reported, every such path is named, no Git command runs, and nothing changes. | `test_pinned_siblings.py` |
-| End to end | Prepared siblings let `scripts/run_full_integration.py` pass on a fresh host checkout, as in the hosted workflow. An existing sibling, a failed checkout, the refused HTTPS transport, and an invalid manifest exit with `1`, and a usage error with `2`. | `test_checkout_pinned_siblings.py` runs both scripts against the pinned fixtures. |
+| End to end | Prepared siblings let `scripts/run_full_integration.py` pass on a fresh host checkout, as in the hosted workflow. An existing sibling, checkouts that fail because the HTTPS transport is refused and are kept, and an invalid manifest exit with `1`, and a usage error with `2`. | `test_checkout_pinned_siblings.py` runs both scripts against the pinned fixtures. |
 
 The Full integration workflow itself is not run by the suite. The
 [workflow analyzers](ci.md#workflow-analyzers) check it, and its hosted
