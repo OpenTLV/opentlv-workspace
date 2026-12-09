@@ -82,10 +82,10 @@ protection, instead of a required status check.
 
 These checks are not required:
 
-- `smoke` runs only on pushes to `main`, so a pull request never reports it.
-  A failure shows a problem after the merge, not before it.
 - The `test (<runner image>, Python <version>)` matrix checks change with
   the matrix. The aggregate `tests` check covers them.
+- The `full-integration` check comes from the on-demand Full integration
+  workflow.
 - `Analyze (actions)` and `Analyze (python)` are the CodeQL analysis jobs.
   `Analyze (actions)` did not run on every pull request, and the code
   scanning rule already enforces the CodeQL results.
@@ -116,7 +116,7 @@ the regular merge commit `bab14aa` and the commit it introduced, `01320d7`.
 | Allowed actions | Organization policy; actions pinned to full commit SHAs | Reported by the maintainer on 2026-11-27 |
 | Default `GITHUB_TOKEN` | Read access; Actions cannot create or approve pull requests | Reported by the maintainer on 2026-11-27 |
 | Fork workflows | Approval required for external contributors | Reported by the maintainer on 2026-11-27 |
-| Workflows | `PR`, `Main`, `Tests`, and `Workflow analyzers`; see [continuous integration](ci.md) | On 2026-12-03, the [workflows] API listed them with the `CodeQL` and `Dependency Graph` workflows that GitHub manages |
+| Workflows | `PR`, `Tests`, `Workflow analyzers`, and `Full integration`; see [continuous integration](ci.md) | The workflow files define the workspace checks. The [workflows] API also lists GitHub-managed workflows such as `CodeQL` and `Dependency Graph` |
 | CodeQL code scanning | Default setup for GitHub Actions and Python | See [CodeQL code scanning](#codeql-code-scanning) |
 | Dependency graph | Enabled | On 2026-12-03, the [dependency graph export] listed 40 PyPI packages from the requirements files and the two pinned actions |
 | Dependabot alerts and security updates | Enabled | Reported by the maintainer on 2026-11-27; not verified on 2026-12-03 |

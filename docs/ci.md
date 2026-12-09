@@ -17,12 +17,11 @@ checks out the pinned commits of the managed repositories and builds Core.
 | Workflow | File | Triggers | Job (check name) | Checks |
 | --- | --- | --- | --- | --- |
 | PR | `.github/workflows/pr.yml` | Pull requests targeting `main`, manual dispatch | `quality` | Installs the hash-locked contributor tools, runs `pip check`, and runs every pre-commit hook on all files |
-| Main | `.github/workflows/main.yml` | Pushes to `main`, manual dispatch | `smoke` | Runs the inventory check and the offline workspace tests with no contributor tools |
 | Tests | `.github/workflows/tests.yml` | Pull requests targeting `main`, pushes to `main`, manual dispatch | `tests` | Runs the inventory check and the offline workspace tests on Windows, Linux, and macOS with every supported CPython release, and fails on an unexpected skip |
 | Workflow analyzers | `.github/workflows/workflow-analyzers.yml` | Pull requests targeting `main`, pushes to `main`, manual dispatch | `workflow-analyzers` | Checks every workflow with actionlint, and every workflow and the Dependabot configuration with zizmor |
 | Full integration | `.github/workflows/full-integration.yml` | Manual dispatch, calls from another workflow of this repository | `full-integration` | Checks out the pinned commits, runs full integration of both checkout scenarios on Linux, Windows, and macOS, with the Core smoke on Linux and Windows and checkout provenance only on macOS, and uploads the reports |
 
-The `quality`, `smoke`, and `workflow-analyzers` jobs run on GitHub-hosted
+The `quality` and `workflow-analyzers` jobs run on GitHub-hosted
 Ubuntu 24.04 x86-64 runners with CPython 3.11, the [supported minimum](layout.md#python-support).
 The `Tests` matrix is described in [test matrix](#test-matrix), and the
 platforms of full integration in [full integration](#full-integration).
@@ -43,31 +42,16 @@ pre-commit run --all-files --show-diff-on-failure
 Every hook is a `language: system` hook that runs a tool from the lock, so
 the job downloads only the locked wheels from PyPI. A hook that modifies a
 file fails the job, and `--show-diff-on-failure` prints the change it
-would make. The hooks include the inventory check but not the workspace
-tests. On pull requests, the [test matrix](#test-matrix) runs the tests
-and the inventory check, so the required `quality` and `tests` checks
-together cover everything the Main job checks.
-
-### Main smoke
-
-The `smoke` job is a fast check that the merged `main` still passes the
-workspace's own checks. It installs nothing and runs the commands from
-[running the suite](testing.md#running-the-suite):
-
-```sh
-python scripts/check_inventory.py
-python -m unittest discover --start-directory tests --top-level-directory .
-```
-
-The tests create their Git repositories in a temporary directory and need
-no network access. On the Linux runner, two tests are skipped as listed in
-[expected skips](testing.md#expected-skips).
+would make. The hooks include the inventory check. The
+[test matrix](#test-matrix) runs the workspace tests separately.
 
 ### Test matrix
 
 The `Tests` workflow runs the workspace's own checks with every
 [supported CPython release](layout.md#python-support) on each hosted
-operating system, 15 combinations in total:
+operating system, 15 combinations in total. It checks the pull request merge
+commit and runs again on each push to `main` to check the resulting commit.
+To check a ref on demand, use **Run workflow** in **Actions → Tests**.
 
 | Runner image | Architecture | CPython |
 | --- | --- | --- |
@@ -282,7 +266,7 @@ A `macos-15` job can wait for a runner, as described in
 
 ## Check names
 
-The job names `quality`, `smoke`, `tests`, `workflow-analyzers`, and
+The job names `quality`, `tests`, `workflow-analyzers`, and
 `full-integration` are the check names that GitHub reports. Keep them stable: renaming a job changes the check name and
 breaks any ruleset that requires it. The matrix job names change with the
 matrix, so a ruleset requires the aggregate `tests` check, never a single
@@ -291,9 +275,9 @@ combination. CodeQL reports its own checks outside these workflows; see
 
 The `main` ruleset requires `quality`, `tests`, and `workflow-analyzers`
 from the GitHub Actions app, a branch that is up to date with `main`, and
-CodeQL code scanning results. `smoke` runs only after a merge and is not
-required, and `full-integration` runs only on demand and is never
-required. See [required checks](governance.md#required-checks). Before
+CodeQL code scanning results. The push run of `tests` records the result for
+the merged commit. The on-demand `full-integration` check is optional.
+See [required checks](governance.md#required-checks). Before
 renaming a required job, change the ruleset in the same pull request, or the
 pull request cannot merge.
 
@@ -306,8 +290,8 @@ A failing check fails its job, and a failing job fails the workflow run:
   its exit status.
 - No step uses `continue-on-error`, and no command masks an exit status.
 - pre-commit exits with a non-zero status when any hook fails or modifies a
-  file. `unittest` exits with a non-zero status when a test fails or errors,
-  and `scripts/check_inventory.py` when it reports a violation.
+  file. `scripts/check_inventory.py` exits with a non-zero status when it
+  reports a violation.
   `scripts/run_tests.py` exits with a non-zero status when a test fails or
   errors, a module cannot be imported, no test runs, a skip is unexpected,
   Git is missing, or the interpreter is not the requested release.
@@ -339,7 +323,7 @@ A failing check fails its job, and a failing job fails the workflow run:
 | Action pins | `actions/checkout` and `actions/setup-python` pinned to full commit SHAs, with the release tag in a comment |
 | Untrusted input | No pull request title, body, branch name, or other event value is expanded into a shell command. Matrix values and the `core-smoke` input reach `run` scripts through environment variables, and an unknown `core-smoke` value fails the job |
 | Triggers | `pull_request` runs contributor code without secrets or write access; `pull_request_target` and `workflow_run` are not used. Full integration runs only on `workflow_dispatch` and `workflow_call` |
-| Timeouts | Ten minutes per `quality`, `smoke`, and `workflow-analyzers` job, 15 minutes per matrix combination, five minutes for the aggregate `tests` and `full-integration` jobs, and 60 minutes per Full integration platform |
+| Timeouts | Ten minutes per `quality` and `workflow-analyzers` job, 15 minutes per matrix combination, five minutes for the aggregate `tests` and `full-integration` jobs, and 60 minutes per Full integration platform |
 | Concurrency | A new push to a pull request cancels the older PR, Tests, and Workflow analyzers runs. Runs for pushes to `main` are never cancelled, so every commit merged to `main` is checked |
 | Runners and caches | GitHub-hosted ephemeral runners, no dependency cache, and no artifacts shared between jobs. Full integration uploads its reports as artifacts for people to download; no job downloads them |
 | Managed repositories | Only Full integration fetches them, over HTTPS without credentials, at the pinned commits. Nothing from the community repository runs, and only the Core smoke builds and runs Core, as [coverage](integration.md#coverage) describes |
@@ -388,8 +372,6 @@ run is not a CI result. Report it as local validation in the pull request.
 - Dependabot keeps the action pins current, but not the actionlint release
   pinned in `.github/workflows/workflow-analyzers.yml`; update it as
   described in [updating the analyzers](#updating-the-analyzers).
-- The `smoke` check runs after a merge, so it cannot prevent a merge. The
-  required pull request checks cover the same commands.
 - Full integration runs on one image per operating system, with the Core
   smoke only on Linux and Windows x86-64. Other Core configurations, such
   as Clang, x86, shared libraries, and macOS builds, are left to Core's own

@@ -117,8 +117,8 @@ introduces.
 
 On a pull request, the `PR` workflow runs the same pre-commit checks, and
 the `Tests` workflow runs the inventory check and the tests on Windows,
-Linux, and macOS with every supported Python version. The `Main` workflow
-runs the inventory check and the tests after each merge.
+Linux, and macOS with every supported Python version. The same matrix
+checks each push to `main` and can be run on demand.
 See [continuous integration](ci.md). Record the checks you ran locally and
 their results in the pull request, separately from the CI results.
 
@@ -201,7 +201,7 @@ work, so the file is usable with only the host checked out.
 | [Integration manifest](integration.md) | The reviewed revision pinned for each managed repository, the validation rules, the workspace revision, the checkout scenarios and verification, provenance reports from `scripts/check_integration.py`, full integration of both scenarios with `scripts/run_full_integration.py`, the coverage it gives each repository, and its aggregated report, the Core smoke with `scripts/run_core_smoke.py`, pinned sibling checkouts with `scripts/checkout_pinned_siblings.py`, how to reproduce full integration locally and in CI, and how pins are reviewed and changed |
 | [Workspace testing](testing.md) | Running the tests, test layout, fixture conventions, coverage expectations, integration test ownership, platform assumptions, expected skips, and validated platforms |
 | [Contributor tooling](tooling.md) | Pinned tools, every pre-commit hook, CI commands, and how to update the pins |
-| [Continuous integration](ci.md) | The PR, Main, Tests, Workflow analyzers, and Full integration workflows, their check names, failure propagation, security controls, analyzer and action pins, and suppression rules |
+| [Continuous integration](ci.md) | The PR, Tests, Workflow analyzers, and Full integration workflows, their check names, failure propagation, security controls, analyzer and action pins, and suppression rules |
 | [Licensing metadata](licensing.md) | SPDX file headers, `REUSE.toml`, and third-party material |
 | [Repository governance](governance.md) | Inherited community policies, merge rules, and verified GitHub settings |
 
