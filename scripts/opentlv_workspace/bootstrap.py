@@ -32,6 +32,12 @@ class Target:
     path: Path
     url: str
 
+    def diagnostic(self, problem: str | None) -> Diagnostic | None:
+        """Return ``problem`` at this target as a diagnostic, or ``None``."""
+        if problem is None:
+            return None
+        return Diagnostic(self.repository.identity, str(self.path), problem)
+
 
 @dataclass(frozen=True)
 class Plan:

@@ -46,11 +46,7 @@ class RepositoryResult:
     @property
     def diagnostic(self) -> Diagnostic | None:
         """The problem as a diagnostic, or ``None`` if there is none."""
-        if self.problem is None:
-            return None
-        return Diagnostic(
-            self.target.repository.identity, str(self.target.path), self.problem
-        )
+        return self.target.diagnostic(self.problem)
 
 
 def run_bootstrap(
@@ -80,8 +76,3 @@ def run_bootstrap(
                 yield RepositoryResult(target, Outcome.CLONED)
             else:
                 yield RepositoryResult(target, Outcome.FAILED, cloned.problem)
-
-
-def count(results: Sequence[RepositoryResult], outcome: Outcome) -> int:
-    """Return how many of ``results`` have ``outcome``."""
-    return sum(1 for result in results if result.outcome is outcome)

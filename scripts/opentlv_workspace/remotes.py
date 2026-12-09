@@ -20,6 +20,7 @@ from enum import StrEnum
 
 from opentlv_workspace.inventory import (
     Repository,
+    RepositoryIdentity,
     host_problem,
     name_problem,
     owner_problem,
@@ -62,26 +63,12 @@ class RemoteError(ValueError):
 
 
 @dataclass(frozen=True)
-class RemoteIdentity:
+class RemoteIdentity(RepositoryIdentity):
     """The repository identity that a remote URL refers to.
 
     ``host`` is lowercase. ``owner`` and ``name`` keep the case of the
     remote, and ``name`` has no ``.git`` suffix.
     """
-
-    host: str
-    owner: str
-    name: str
-
-    @property
-    def identity(self) -> str:
-        """The identity, such as ``github.com/OpenTLV/opentlv``."""
-        return f"{self.host}/{self.owner}/{self.name}"
-
-    @property
-    def identity_key(self) -> str:
-        """The identity in the case-insensitive form used for comparison."""
-        return self.identity.lower()
 
     def matches(self, repository: Repository) -> bool:
         """Return whether this remote identifies ``repository``."""
@@ -216,17 +203,14 @@ def _identity(host: str, path: str) -> RemoteIdentity:
     owner, name = segments
     if name[-len(_GIT_SUFFIX) :].lower() == _GIT_SUFFIX:
         name = name[: -len(_GIT_SUFFIX)]
-    if not owner or owner_problem(owner) is not None:
-        raise RemoteError(f"the remote owner {_OWNER_RULE}")
+    problem = owner_problem(owner)
+    if problem is not None:
+        raise RemoteError(f"the remote owner {problem}")
     if not name or name_problem(name) is not None:
         raise RemoteError(f"the remote repository name {_NAME_RULE}")
     return RemoteIdentity(host, owner, name)
 
 
-_OWNER_RULE = (
-    "may contain only ASCII letters, digits, and hyphens, "
-    "and must not start or end with a hyphen"
-)
 _NAME_RULE = (
     "may contain only ASCII letters, digits, '.', '_', and '-', "
     "must not be '.' or '..', and may end with one '.git' suffix only"

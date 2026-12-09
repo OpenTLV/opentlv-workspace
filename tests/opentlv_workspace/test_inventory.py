@@ -9,10 +9,8 @@ from pathlib import Path
 
 from opentlv_workspace.inventory import (
     INVENTORY_FILE,
-    InventoryError,
     InventoryResult,
     Repository,
-    load_inventory,
     read_inventory,
     validate_inventory,
 )
@@ -69,13 +67,6 @@ class InventoryFileTest(unittest.TestCase):
                 Repository("github.com", "OpenTLV", "opentlv", "opentlv"),
             ),
         )
-
-    def test_load_inventory_raises_with_diagnostics(self) -> None:
-        write_text(self.path, "version = 1\n")
-        with self.assertRaises(InventoryError) as context:
-            load_inventory(self.path)
-        self.assertEqual(len(context.exception.diagnostics), 1)
-        self.assertIn("missing required key 'repositories'", str(context.exception))
 
     def test_missing_file(self) -> None:
         result = read_inventory(self.path, source=INVENTORY_FILE)

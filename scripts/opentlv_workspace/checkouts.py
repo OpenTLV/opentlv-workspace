@@ -20,7 +20,6 @@ command is reported by its name and exit status only.
 from __future__ import annotations
 
 import os
-from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -63,11 +62,7 @@ class CheckoutStatus:
     @property
     def diagnostic(self) -> Diagnostic | None:
         """The conflict as a diagnostic, or ``None`` if there is none."""
-        if self.problem is None:
-            return None
-        return Diagnostic(
-            self.target.repository.identity, str(self.target.path), self.problem
-        )
+        return self.target.diagnostic(self.problem)
 
 
 def inspect_checkouts(plan: Plan) -> tuple[CheckoutStatus, ...]:
@@ -105,11 +100,6 @@ def inspect_checkout(target: Target, git: Path) -> CheckoutStatus:
         problem = f"cannot be inspected with Git: {error}"
     state = CheckoutState.EXISTING if problem is None else CheckoutState.CONFLICT
     return CheckoutStatus(target, state, problem, work_tree, origin)
-
-
-def count(statuses: Sequence[CheckoutStatus], state: CheckoutState) -> int:
-    """Return how many of ``statuses`` are in ``state``."""
-    return sum(1 for status in statuses if status.state is state)
 
 
 def _work_tree_problem(target: Target, git: Path) -> str | None:

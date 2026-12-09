@@ -6,6 +6,10 @@
 The format and rules are defined in docs/inventory.md. Validation collects
 every problem it finds instead of stopping at the first one, so a single
 run reports everything that needs to be fixed.
+
+The integration manifest has the same file structure, so the helpers that
+read the file and check its version, its ``repositories`` array, and the
+keys and values of an entry are shared with :mod:`opentlv_workspace.manifest`.
 """
 
 from __future__ import annotations
@@ -41,13 +45,12 @@ _WINDOWS_RESERVED_NAMES = frozenset(
 
 
 @dataclass(frozen=True)
-class Repository:
-    """A managed repository entry."""
+class RepositoryIdentity:
+    """The host, owner, and name that identify a repository."""
 
     host: str
     owner: str
     name: str
-    directory: str
 
     @property
     def identity(self) -> str:
@@ -58,6 +61,13 @@ class Repository:
     def identity_key(self) -> str:
         """The identity in the case-insensitive form used for comparison."""
         return self.identity.lower()
+
+
+@dataclass(frozen=True)
+class Repository(RepositoryIdentity):
+    """A managed repository entry."""
+
+    directory: str
 
 
 @dataclass(frozen=True)
@@ -76,24 +86,6 @@ class InventoryResult:
         return not self.diagnostics
 
 
-class InventoryError(Exception):
-    """Raised by :func:`load_inventory` for an invalid inventory."""
-
-    def __init__(self, diagnostics: Sequence[Diagnostic]) -> None:
-        self.diagnostics = tuple(diagnostics)
-        super().__init__("\n".join(str(item) for item in self.diagnostics))
-
-
-def load_inventory(
-    path: Path, *, host_directory: str | None = None
-) -> tuple[Repository, ...]:
-    """Return the entries of a valid inventory, or raise :class:`InventoryError`."""
-    result = read_inventory(path, host_directory=host_directory)
-    if not result.valid:
-        raise InventoryError(result.diagnostics)
-    return result.repositories
-
-
 def read_inventory(
     path: Path, *, source: str | None = None, host_directory: str | None = None
 ) -> InventoryResult:
@@ -104,20 +96,9 @@ def read_inventory(
     checkout; an entry whose directory matches it is rejected.
     """
     source = str(path) if source is None else source
-    try:
-        data = tomllib.loads(path.read_bytes().decode("utf-8"))
-    except FileNotFoundError:
-        return _failure(
-            source, "file not found; the inventory must exist at the repository root"
-        )
-    except OSError as error:
-        return _failure(source, f"cannot read the file: {error.strerror or error}")
-    except UnicodeDecodeError as error:
-        return _failure(
-            source, f"not valid UTF-8 at byte {error.start}; save the file as UTF-8"
-        )
-    except tomllib.TOMLDecodeError as error:
-        return _failure(source, f"invalid TOML: {error}")
+    data, problem = read_toml(path, "inventory")
+    if data is None:
+        return InventoryResult((), (Diagnostic(source, None, problem),))
     return validate_inventory(data, source=source, host_directory=host_directory)
 
 
@@ -134,37 +115,14 @@ def validate_inventory(
         diagnostics.append(Diagnostic(source, location, message))
 
     check_keys(data, TOP_LEVEL_KEYS, None, report)
-
-    if "version" in data:
-        version = data["version"]
-        if isinstance(version, bool) or not isinstance(version, int):
-            report("version", f"must be an integer, found {describe(version)}")
-        elif version != SUPPORTED_VERSION:
-            report(
-                "version",
-                f"unsupported version {version}; "
-                f"this tool supports version {SUPPORTED_VERSION}",
-            )
-            # The remaining rules belong to the supported version only.
-            return InventoryResult((), tuple(diagnostics))
+    if not check_version(data, SUPPORTED_VERSION, report):
+        return InventoryResult((), tuple(diagnostics))
 
     repositories: list[Repository] = []
-    if "repositories" in data:
-        entries = data["repositories"]
-        if not isinstance(entries, list) or not all(
-            isinstance(entry, dict) for entry in entries
-        ):
-            report(
-                "repositories",
-                "must be an array of tables, written as [[repositories]] sections",
-            )
-        elif not entries:
-            report("repositories", "must contain at least one entry")
-        else:
-            for index, entry in enumerate(entries, start=1):
-                repository = _validate_entry(entry, index, report)
-                if repository is not None:
-                    repositories.append(repository)
+    for index, entry in enumerate(entry_tables(data, report) or (), start=1):
+        values = check_entry(entry, index, ENTRY_KEYS, _FIELD_CHECKS, report)
+        if values is not None:
+            repositories.append(Repository(**values))
 
     _check_host(repositories, host_directory, report)
     _check_uniqueness(repositories, report)
@@ -172,21 +130,108 @@ def validate_inventory(
     return InventoryResult(tuple(repositories), tuple(diagnostics))
 
 
-def entry_location(index: int, repository: Repository | None = None) -> str:
+def entry_location(index: int, entry: RepositoryIdentity | None = None) -> str:
     """Name an entry by its 1-based position and, if known, its identity."""
-    if repository is None:
+    if entry is None:
         return f"entry {index}"
-    return f"entry {index} ({repository.identity})"
+    return f"entry {index} ({entry.identity})"
 
 
-def _validate_entry(
-    entry: Mapping[str, object], index: int, report: Report
-) -> Repository | None:
+def read_text(path: Path, kind: str) -> tuple[str | None, str]:
+    """Return the UTF-8 text of the ``kind`` file at ``path``.
+
+    If the file cannot be read, the text is ``None`` and the second value
+    says why.
+    """
+    try:
+        return path.read_bytes().decode("utf-8"), ""
+    except FileNotFoundError:
+        return None, f"file not found; the {kind} must exist at the repository root"
+    except OSError as error:
+        return None, f"cannot read the file: {error.strerror or error}"
+    except UnicodeDecodeError as error:
+        return None, f"not valid UTF-8 at byte {error.start}; save the file as UTF-8"
+
+
+def read_toml(path: Path, kind: str) -> tuple[dict[str, object] | None, str]:
+    """Return the parsed TOML of the ``kind`` file at ``path``.
+
+    If the file cannot be read or parsed, the data is ``None`` and the
+    second value says why.
+    """
+    text, problem = read_text(path, kind)
+    if text is None:
+        return None, problem
+    try:
+        return tomllib.loads(text), ""
+    except tomllib.TOMLDecodeError as error:
+        return None, f"invalid TOML: {error}"
+
+
+def check_version(data: Mapping[str, object], supported: int, report: Report) -> bool:
+    """Check the ``version`` key and return whether the other rules apply.
+
+    The other rules belong to the supported version only, so they do not
+    apply to a file with another version.
+    """
+    if "version" not in data:
+        return True
+    version = data["version"]
+    if isinstance(version, bool) or not isinstance(version, int):
+        report("version", f"must be an integer, found {describe(version)}")
+    elif version != supported:
+        report(
+            "version",
+            f"unsupported version {version}; this tool supports version {supported}",
+        )
+        return False
+    return True
+
+
+def entry_tables(
+    data: Mapping[str, object], report: Report
+) -> list[Mapping[str, object]] | None:
+    """Return the tables of a well-formed, non-empty ``repositories`` array.
+
+    A missing key is reported by :func:`check_keys`; any other problem with
+    the array is reported here. Returns ``None`` unless every element is a
+    table and there is at least one.
+    """
+    if "repositories" not in data:
+        return None
+    entries = data["repositories"]
+    if not isinstance(entries, list) or not all(
+        isinstance(entry, dict) for entry in entries
+    ):
+        report(
+            "repositories",
+            "must be an array of tables, written as [[repositories]] sections",
+        )
+        return None
+    if not entries:
+        report("repositories", "must contain at least one entry")
+        return None
+    return entries
+
+
+def check_entry(
+    entry: Mapping[str, object],
+    index: int,
+    keys: Sequence[str],
+    checks: Mapping[str, Callable[[str], str | None]],
+    report: Report,
+) -> dict[str, str] | None:
+    """Check the keys and string values of entry ``index``.
+
+    ``checks`` maps each key to a function that describes what is wrong
+    with a value, or returns ``None``. Returns the values only if the entry
+    is well-formed.
+    """
     location = entry_location(index)
-    valid = check_keys(entry, ENTRY_KEYS, location, report)
+    valid = check_keys(entry, keys, location, report)
 
     values: dict[str, str] = {}
-    for key in ENTRY_KEYS:
+    for key in keys:
         if key not in entry:
             continue
         value = entry[key]
@@ -197,15 +242,13 @@ def _validate_entry(
             )
             valid = False
             continue
-        problem = _FIELD_CHECKS[key](value)
+        problem = checks[key](value)
         if problem is not None:
             report(f"{location}: {key}", f"{value!r} {problem}")
             valid = False
         values[key] = value
 
-    if not valid:
-        return None
-    return Repository(**values)
+    return values if valid else None
 
 
 def check_keys(
@@ -353,10 +396,6 @@ def _check_order(repositories: Sequence[Repository], report: Report) -> None:
                 f"ignoring case: {expected}",
             )
             return
-
-
-def _failure(source: str, message: str) -> InventoryResult:
-    return InventoryResult((), (Diagnostic(source, None, message),))
 
 
 def describe(value: object) -> str:

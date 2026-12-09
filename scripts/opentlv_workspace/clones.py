@@ -19,13 +19,12 @@ credentials; a failed clone is reported by its exit status only.
 from __future__ import annotations
 
 import os
-from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
-from opentlv_workspace.bootstrap import Plan, Target
-from opentlv_workspace.checkouts import CheckoutState, CheckoutStatus, inspect_checkout
+from opentlv_workspace.bootstrap import Target
+from opentlv_workspace.checkouts import CheckoutState, inspect_checkout
 from opentlv_workspace.diagnostics import Diagnostic
 from opentlv_workspace.git import GitError, clone_git
 
@@ -53,27 +52,7 @@ class CloneResult:
     @property
     def diagnostic(self) -> Diagnostic | None:
         """The failure as a diagnostic, or ``None`` if there is none."""
-        if self.problem is None:
-            return None
-        return Diagnostic(
-            self.target.repository.identity, str(self.target.path), self.problem
-        )
-
-
-def clone_missing(
-    plan: Plan, statuses: Sequence[CheckoutStatus]
-) -> tuple[CloneResult, ...]:
-    """Clone every target in ``statuses`` that is missing, in their order.
-
-    ``statuses`` comes from :func:`opentlv_workspace.checkouts.inspect_checkouts`
-    for ``plan``. Existing checkouts and conflicts are not touched and get no
-    result. A failed clone does not stop the clones that follow it.
-    """
-    return tuple(
-        clone_repository(status.target, plan.git.executable)
-        for status in statuses
-        if status.state is CheckoutState.MISSING
-    )
+        return self.target.diagnostic(self.problem)
 
 
 def clone_repository(target: Target, git: Path) -> CloneResult:

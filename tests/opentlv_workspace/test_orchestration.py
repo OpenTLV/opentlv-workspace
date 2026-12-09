@@ -16,7 +16,6 @@ from opentlv_workspace.inventory import Repository
 from opentlv_workspace.orchestration import (
     Outcome,
     RepositoryResult,
-    count,
     run_bootstrap,
 )
 from opentlv_workspace.remotes import Transport
@@ -79,8 +78,6 @@ class RunBootstrapTest(unittest.TestCase):
             [call.args for call in clone.call_args_list],
             [(FAILING, GIT), (CLONED, GIT)],
         )
-        self.assertEqual(count(results, Outcome.FAILED), 1)
-        self.assertEqual(count(results, Outcome.CONFLICT), 0)
         diagnostic = results[0].diagnostic
         assert diagnostic is not None
         self.assertEqual(

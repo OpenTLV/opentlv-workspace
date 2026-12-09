@@ -9,13 +9,11 @@ import unittest
 from collections.abc import Sequence
 from pathlib import Path
 
-from opentlv_workspace.inventory import INVENTORY_FILE, Repository, load_inventory
+from opentlv_workspace.inventory import INVENTORY_FILE, Repository, read_inventory
 from opentlv_workspace.manifest import (
     MANIFEST_FILE,
-    ManifestError,
     ManifestResult,
     Pin,
-    load_manifest,
     read_manifest,
     revision_problem,
     validate_manifest,
@@ -54,7 +52,7 @@ def valid_pins() -> list[dict[str, object]]:
 
 class RepositoryManifestTest(unittest.TestCase):
     def test_repository_manifest_matches_repository_inventory(self) -> None:
-        inventory = load_inventory(REPOSITORY_ROOT / INVENTORY_FILE)
+        inventory = read_inventory(REPOSITORY_ROOT / INVENTORY_FILE).repositories
         result = read_manifest(REPOSITORY_ROOT / MANIFEST_FILE, inventory)
         self.assertEqual(messages(result), [])
         self.assertEqual(
@@ -98,17 +96,11 @@ class ManifestFileTest(unittest.TestCase):
         text = "# reviewed pins\n" + manifest_text(VALID_PINS)
         self.assertEqual(messages(self.read(text)), [])
 
-    def test_load_manifest_returns_pins(self) -> None:
+    def test_read_manifest_returns_pins(self) -> None:
         write_text(self.path, manifest_text(VALID_PINS))
-        pins = load_manifest(self.path, INVENTORY)
-        self.assertEqual([item.revision for item in pins], ["1" * 40, "2" * 40])
-
-    def test_load_manifest_raises_with_diagnostics(self) -> None:
-        write_text(self.path, "version = 1\n")
-        with self.assertRaises(ManifestError) as context:
-            load_manifest(self.path, INVENTORY)
-        self.assertEqual(len(context.exception.diagnostics), 1)
-        self.assertIn("missing required key 'repositories'", str(context.exception))
+        result = read_manifest(self.path, INVENTORY)
+        self.assertEqual(messages(result), [])
+        self.assertEqual([item.revision for item in result.pins], ["1" * 40, "2" * 40])
 
     def test_missing_file(self) -> None:
         result = read_manifest(self.path, INVENTORY, source=MANIFEST_FILE)

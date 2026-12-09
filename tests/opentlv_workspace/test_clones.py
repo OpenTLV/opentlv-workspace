@@ -11,12 +11,10 @@ from pathlib import Path
 from unittest import mock
 
 from opentlv_workspace import clones, git
-from opentlv_workspace.bootstrap import Plan, Target, plan_bootstrap
-from opentlv_workspace.checkouts import CheckoutState, inspect_checkouts
+from opentlv_workspace.bootstrap import Plan, Target
 from opentlv_workspace.clones import (
     CloneResult,
     CloneState,
-    clone_missing,
     clone_repository,
 )
 from opentlv_workspace.git import Git, clone_git
@@ -26,7 +24,6 @@ from tests.support import (
     SYSTEM_GIT,
     isolate_git,
     make_checkout,
-    make_host,
     make_remote,
     run_git,
     snapshot,
@@ -278,61 +275,6 @@ class CloneTest(unittest.TestCase):
         self.assertEqual(
             (target.path / "README.md").read_text(encoding="utf-8"), "fixture\n"
         )
-
-    def test_clone_missing_touches_only_missing_targets(self) -> None:
-        existing = self.target(GITHUB)
-        make_checkout(existing.path, origin=existing.url)
-        write_text(existing.path / "README.md", "uncommitted change\n")
-        conflict = Target(
-            Repository("github.com", "OpenTLV", "conflict", "conflict"),
-            self.parent / "conflict",
-            "unused",
-        )
-        write_text(conflict.path, "not a checkout\n")
-        failing = self.target(MISSING)
-        cloned = self.target()
-        plan = self.plan(existing, conflict, failing, cloned)
-        statuses = inspect_checkouts(plan)
-        self.assertEqual(
-            [status.state for status in statuses],
-            [
-                CheckoutState.EXISTING,
-                CheckoutState.CONFLICT,
-                CheckoutState.MISSING,
-                CheckoutState.MISSING,
-            ],
-        )
-        before = {
-            path: snapshot(path) if path.is_dir() else path.read_bytes()
-            for path in (existing.path, conflict.path)
-        }
-
-        results = clone_missing(plan, statuses)
-
-        self.assertEqual(
-            [(result.target, result.state) for result in results],
-            [(failing, CloneState.FAILED), (cloned, CloneState.CLONED)],
-        )
-        self.assertEqual(snapshot(existing.path), before[existing.path])
-        self.assertEqual(conflict.path.read_bytes(), before[conflict.path])
-
-    def test_bootstrap_plan_clones_every_missing_sibling(self) -> None:
-        root = make_host(self.parent)
-        plan = plan_bootstrap(root, Transport.SSH, git=self.git)
-        results = clone_missing(plan, inspect_checkouts(plan))
-        self.assertEqual(
-            [(result.target.repository.identity, result.state) for result in results],
-            [
-                ("github.com/OpenTLV/.github", CloneState.CLONED),
-                ("github.com/OpenTLV/opentlv", CloneState.CLONED),
-            ],
-        )
-        again = inspect_checkouts(plan)
-        self.assertEqual(
-            [status.state for status in again],
-            [CheckoutState.EXISTING, CheckoutState.EXISTING],
-        )
-        self.assertEqual(clone_missing(plan, again), ())
 
 
 if __name__ == "__main__":

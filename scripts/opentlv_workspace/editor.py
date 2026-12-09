@@ -14,7 +14,7 @@ from collections.abc import Sequence
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from opentlv_workspace.diagnostics import Diagnostic
-from opentlv_workspace.inventory import Report, Repository
+from opentlv_workspace.inventory import Report, Repository, read_text
 
 WORKSPACE_FILE = "opentlv.code-workspace"
 HOST_ROOT_NAME = "opentlv-workspace"
@@ -47,25 +47,20 @@ def check_editor_workspace(
     inventory is invalid, because the expected roots are then unknown.
     """
     source = str(path) if source is None else source
-    try:
-        text = path.read_bytes().decode("utf-8")
-        data = json.loads(text, object_pairs_hook=_reject_duplicate_keys)
-    except FileNotFoundError:
-        message = "file not found; the workspace file must exist at the repository root"
-    except OSError as error:
-        message = f"cannot read the file: {error.strerror or error}"
-    except UnicodeDecodeError as error:
-        message = f"not valid UTF-8 at byte {error.start}; save the file as UTF-8"
-    except _DuplicateKeyError as error:
-        message = f"duplicate JSON key {error.key!r}"
-    except json.JSONDecodeError as error:
-        message = (
-            f"invalid JSON at line {error.lineno}, column {error.colno}: "
-            f"{error.msg}; the file must be plain JSON without comments or "
-            "trailing commas"
-        )
-    else:
-        return validate_editor_workspace(data, repositories, source=source)
+    text, message = read_text(path, "workspace file")
+    if text is not None:
+        try:
+            data = json.loads(text, object_pairs_hook=_reject_duplicate_keys)
+        except _DuplicateKeyError as error:
+            message = f"duplicate JSON key {error.key!r}"
+        except json.JSONDecodeError as error:
+            message = (
+                f"invalid JSON at line {error.lineno}, column {error.colno}: "
+                f"{error.msg}; the file must be plain JSON without comments or "
+                "trailing commas"
+            )
+        else:
+            return validate_editor_workspace(data, repositories, source=source)
     return [Diagnostic(source, None, message)]
 
 
