@@ -1407,9 +1407,11 @@ says Full integration passed for exactly that commit and those pins. The
 digest binds the snapshot to the exact report files.
 
 It does not show where a report came from. That the reports are the
-artifacts of a hosted Full integration run of the candidate commit is for
-the release gate to establish, and that each pinned commit exists and was
-reviewed is established by the [pin review](#reviewing-and-changing-pins).
+artifacts of a hosted Full integration run of the candidate commit is
+established by the [release gate](ci.md#release-gate), which writes one
+snapshot for each of its two Full integration runs, and that each pinned
+commit exists and was reviewed is established by the
+[pin review](#reviewing-and-changing-pins).
 
 ### What generating a snapshot changes
 

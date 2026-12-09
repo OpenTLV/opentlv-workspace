@@ -489,6 +489,11 @@ def _pinned_manifest(revisions: Mapping[str, str]) -> str:
 # The provenance report format of docs/integration.md, written out here
 # instead of imported, so that a change to the code that the document does
 # not describe fails the tests.
+#
+# scripts/release_gate.py loads this module to check released evidence with
+# report_violations(), smoke_report_violations(), and
+# full_report_violations(). Keep the module loadable with only the standard
+# library and the scripts package, and keep the oracles free of fixtures.
 REPORT_KEYS = (
     "schema",
     "schema_version",
