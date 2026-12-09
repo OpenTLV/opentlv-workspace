@@ -16,6 +16,7 @@ from unittest import mock
 
 from tests.support import (
     FIXTURE_TIMEOUT_SECONDS,
+    SMOKE_STEPS,
     SYSTEM_GIT,
     full_report_violations,
     git_is_isolated,
@@ -341,21 +342,6 @@ class ReportViolationsTest(unittest.TestCase):
         self.assertEqual(report, before)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
-SMOKE_STEP_NAMES = (
-    "configure",
-    "build",
-    "install",
-    "examples-configure",
-    "examples-build",
-    "examples-test",
-    "examples-output",
-)
-
-
 def passed_smoke_report() -> dict[str, Any]:
     """Return a passing Core smoke report in the documented format."""
     provenance = passed_report()
@@ -382,7 +368,7 @@ def passed_smoke_report() -> dict[str, Any]:
                 "log": f"logs/{name}.log",
                 "problem": None,
             }
-            for name in SMOKE_STEP_NAMES
+            for name in SMOKE_STEPS
         ],
         "source_unchanged": True,
         "problems": [],
@@ -405,7 +391,7 @@ def failed_smoke_report() -> dict[str, Any]:
     report = passed_smoke_report()
     message = "cmake failed with exit status 2; see logs/build.log"
     report["steps"][1].update(outcome="failed", exit_status=2, problem=message)
-    report["steps"][2:] = [not_run(name) for name in SMOKE_STEP_NAMES[2:]]
+    report["steps"][2:] = [not_run(name) for name in SMOKE_STEPS[2:]]
     report["status"] = "failed"
     report["problems"] = [
         {"source": "core smoke", "location": "build", "message": message}
@@ -418,7 +404,7 @@ def unavailable_smoke_report() -> dict[str, Any]:
     report = passed_smoke_report()
     report["status"] = "unavailable"
     report["toolchain"].update(cmake=None, c_compiler=None, cxx_compiler=None)
-    report["steps"] = [not_run(name) for name in SMOKE_STEP_NAMES]
+    report["steps"] = [not_run(name) for name in SMOKE_STEPS]
     report["source_unchanged"] = None
     report["problems"] = [
         {"source": "cmake", "location": None, "message": "cmake not found"}
@@ -696,3 +682,7 @@ class FullReportViolationsTest(unittest.TestCase):
         original = copy.deepcopy(report)
         full_report_violations(report)
         self.assertEqual(report, original)
+
+
+if __name__ == "__main__":
+    unittest.main()

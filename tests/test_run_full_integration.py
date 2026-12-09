@@ -18,13 +18,11 @@ from unittest import mock
 from tests.support import (
     REPOSITORY_ROOT,
     SYSTEM_GIT,
-    VALID_ENTRIES,
     commit_all,
     full_report_violations,
     isolate_git,
     make_fake_cmake,
     make_pinned_workspace,
-    manifest_text,
     report_violations,
     run_git,
     smoke_report_violations,
@@ -253,6 +251,8 @@ class RunFullIntegrationScriptTest(unittest.TestCase):
         }
         aggregated = self.aggregated
         # The first reports are ignored by Git, so the workspace stays clean.
+        # A stale report is replaced by the report of the new run.
+        write_text(self.output / "sibling.json", '{"status": "passed"}\n')
         second, _ = self.full()
         self.assertEqual(second.returncode, 0, second.stderr)
         self.assertEqual(
@@ -345,19 +345,7 @@ class RunFullIntegrationScriptTest(unittest.TestCase):
 
     def test_unresolvable_pins_fail_with_both_reports(self) -> None:
         self.workspace.make_siblings()
-        pins = [
-            {
-                **{key: item[key] for key in ("host", "owner", "name")},
-                "revision": (
-                    "main"
-                    if item["directory"] == "opentlv"
-                    else self.workspace.revisions[item["name"]]
-                ),
-            }
-            for item in VALID_ENTRIES
-        ]
-        write_text(self.host / "integration.toml", manifest_text(pins))
-        commit_all(self.host, "Pin opentlv to a branch")
+        self.workspace.pin({"opentlv": "main"})
         result, reports = self.full()
         self.assertEqual(result.returncode, 1)
         for item in reports.values():
@@ -423,14 +411,6 @@ class RunFullIntegrationScriptTest(unittest.TestCase):
         self.assertEqual(self.aggregated_report(output)["status"], "passed")
         self.assertFalse(self.output.exists())
         self.assertIn(f"Reports: {output}", result.stdout)
-
-    def test_stale_report_is_replaced_by_the_new_run(self) -> None:
-        self.workspace.make_siblings()
-        self.output.mkdir(parents=True)
-        write_text(self.output / "sibling.json", '{"status": "passed"}\n')
-        result, reports = self.full()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(reports["sibling"]["status"], "passed")
 
     def community_entry(self, report: dict[str, Any]) -> dict[str, Any]:
         (entry,) = [
@@ -559,19 +539,7 @@ class RunFullIntegrationScriptTest(unittest.TestCase):
         revision = commit_all(source, "Add runnable community content")
         bare = self.workspace.remotes / "OpenTLV" / ".github.git"
         run_git("push", "--quiet", str(bare), "main", cwd=source)
-        pins = [
-            {
-                **{key: item[key] for key in ("host", "owner", "name")},
-                "revision": (
-                    revision
-                    if item["name"] == ".github"
-                    else self.workspace.revisions[item["name"]]
-                ),
-            }
-            for item in VALID_ENTRIES
-        ]
-        write_text(self.host / "integration.toml", manifest_text(pins))
-        commit_all(self.host, "Pin runnable community content")
+        self.workspace.pin({".github": revision})
 
         # The sibling also points its hooks and file system monitor at the
         # community content, so any Git command that runs them would too.
