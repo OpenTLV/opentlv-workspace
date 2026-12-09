@@ -138,13 +138,13 @@ The commands need network access only to download the locked wheels from
 PyPI. The hooks run offline. The `PR` workflow runs these commands; see
 [continuous integration](ci.md).
 
-The inventory check and the workspace tests need no contributor tools. A
-CI job that runs only them, for example on every supported Python version,
-can use the system interpreter without a virtual environment:
+The [test matrix](ci.md#test-matrix) runs the inventory check and the
+workspace tests with the selected interpreter. These checks need no
+contributor tools, so they also run outside the virtual environment:
 
 ```sh
 python scripts/check_inventory.py
-python -m unittest discover --start-directory tests --top-level-directory .
+python scripts/run_tests.py --python <version>
 ```
 
 ## Updating the pins

@@ -36,8 +36,7 @@ suite with a specific interpreter, call it directly:
 
 A successful run ends with `OK`, followed by the number of skipped tests,
 for example `OK (skipped=5)`. Compare the skipped tests with the
-[expected skips](#expected-skips). Any other skip means that a prerequisite
-is missing.
+[expected skips](#expected-skips). Investigate any skip outside that list.
 
 To run part of the suite while working on a change, name a module or class,
 or select tests by a substring of their names with `-k`:
@@ -290,22 +289,20 @@ suite does not exercise:
 
 ## Hosted CI
 
-The `PR` and `Main` workflows run this suite on a hosted Linux runner with
-CPython 3.11 and the command from [running the suite](#running-the-suite).
-The `Tests` workflow runs it with `scripts/run_tests.py` on hosted
+The `Tests` workflow runs this suite with `scripts/run_tests.py` on hosted
 Windows, Linux, and macOS runners with every supported CPython release, and
-fails on an unexpected skip. See [continuous integration](ci.md). A pull
-request to `main` can merge only after the `quality` and aggregate `tests`
-checks pass on a branch that is up to date with `main`; see
-[required checks](governance.md#required-checks). A pull request reports the commands it ran locally and their results, and does not
-describe them as CI results.
+fails on an unexpected skip. It runs for pull requests to `main`, pushes to
+`main`, and on demand. See the [test matrix](ci.md#test-matrix) for the
+commands and [required checks](governance.md#required-checks) for the merge
+gate. Pull requests record their local commands and results separately from
+hosted CI results.
 
 ## Prerequisites
 
 - A supported CPython release.
-- Git on `PATH`. The tests that run Git are skipped with the reason
-  `Git is not installed` if `git` cannot be found, so a run without Git
-  passes but checks much less. Install Git before recording a validation.
+- Git on `PATH`. With plain `unittest` discovery, the tests that require Git
+  skip with `Git is not installed` if Git is missing. `scripts/run_tests.py`
+  fails before discovery when Git is missing.
 - No network access. The tests create every repository and remote in a
   temporary directory, ignore the contributor's Git configuration and
   `GIT_*` variables, and refuse remotes other than local paths. See
