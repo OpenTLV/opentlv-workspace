@@ -17,15 +17,12 @@ from tests.support import (
     REPOSITORY_ROOT,
     SYSTEM_GIT,
     VALID_ENTRIES,
-    commit_all,
     full_report_violations,
     isolate_git,
     make_checkout,
     make_pinned_workspace,
-    manifest_text,
     run_git,
     snapshot,
-    write_text,
 )
 
 SCRIPT = REPOSITORY_ROOT / "scripts" / "checkout_pinned_siblings.py"
@@ -115,43 +112,20 @@ class CheckoutPinnedSiblingsScriptTest(unittest.TestCase):
         self.assertIn("nothing was checked out and nothing was changed", result.stderr)
         self.assertFalse((self.parent / ".github").exists())
 
-    def test_failed_checkout_exits_one_and_is_kept(self) -> None:
-        pins = [
-            {
-                **{key: item[key] for key in ("host", "owner", "name")},
-                "revision": (
-                    "3" * 40
-                    if item["name"] == "opentlv"
-                    else self.workspace.revisions[item["name"]]
-                ),
-            }
-            for item in VALID_ENTRIES
-        ]
-        write_text(self.host / "integration.toml", manifest_text(pins))
-        commit_all(self.host, "Pin an unknown commit")
-        result = self.checkout("--transport", "ssh")
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("git fetch failed", result.stderr)
-        self.assertIn("1 of 2 repositories could not be checked out", result.stderr)
-        self.assertTrue((self.parent / "opentlv").is_dir())
-        self.assertTrue((self.parent / ".github").is_dir())
-
     def test_default_https_transport_is_refused_offline(self) -> None:
         # The isolated Git refuses HTTPS, so the default transport fails
-        # before it contacts a server.
+        # before it contacts a server. test_pinned_siblings.py covers a
+        # failure that does not stop the next repository.
         result = self.checkout()
         self.assertEqual(result.returncode, 1)
+        self.assertIn("git fetch failed", result.stderr)
         self.assertIn("2 of 2 repositories could not be checked out", result.stderr)
+        self.assertIn("was kept for inspection", result.stderr)
+        for item in VALID_ENTRIES:
+            self.assertTrue((self.parent / item["directory"] / ".git").is_dir())
 
     def test_invalid_manifest_exits_one_and_creates_nothing(self) -> None:
-        pins = [
-            {
-                **{key: item[key] for key in ("host", "owner", "name")},
-                "revision": "main",
-            }
-            for item in VALID_ENTRIES
-        ]
-        write_text(self.host / "integration.toml", manifest_text(pins))
+        self.workspace.pin({".github": "main", "opentlv": "main"})
         result = self.checkout("--transport", "ssh")
         self.assertEqual(result.returncode, 1)
         self.assertIn("error: integration.toml:", result.stderr)

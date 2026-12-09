@@ -278,8 +278,12 @@ def inspect_workspace(root: Path, git: Path) -> WorkspaceEvidence:
 
 
 def build_report(evidence: Evidence) -> dict[str, Any]:
-    """Return the provenance report of ``evidence`` as JSON-compatible data."""
-    redact = path_redactor(evidence)
+    """Return the provenance report of ``evidence`` as JSON-compatible data.
+
+    Messages and locations are passed through :func:`make_redactor` with the
+    paths of the run.
+    """
+    redact = make_redactor(evidence.host, evidence.directory, evidence.temporary)
     workspace = evidence.workspace
     checkouts = {
         checkout.component.repository.directory: checkout
@@ -339,18 +343,6 @@ def write_report(path: Path, report: dict[str, Any]) -> None:
     except BaseException:
         Path(name).unlink(missing_ok=True)
         raise
-
-
-def path_redactor(evidence: Evidence) -> Callable[[str], str]:
-    """Return a function that replaces the absolute paths of a run in text.
-
-    The host checkout becomes ``<workspace>``, the directory of the
-    checkouts ``<checkouts>``, the directory in which the remote scenario
-    creates its temporary directory ``<temporary>``, whether the caller chose
-    it or it is the system temporary directory, and the home directory
-    ``~``. See :func:`make_redactor`.
-    """
-    return make_redactor(evidence.host, evidence.directory, evidence.temporary)
 
 
 def make_redactor(

@@ -417,6 +417,18 @@ class PinnedWorkspace:
     def parent(self) -> Path:
         return self.host.parent
 
+    def pin(self, revisions: Mapping[str, str]) -> None:
+        """Commit a host manifest with the pins changed to ``revisions``.
+
+        ``revisions`` maps repository names to the revisions to pin; the
+        other repositories keep their fixture commits.
+        """
+        write_text(
+            self.host / "integration.toml",
+            _pinned_manifest({**self.revisions, **revisions}),
+        )
+        commit_all(self.host, "Change the pins")
+
     def make_siblings(self) -> dict[str, Path]:
         """Clone every pinned repository next to the host over SSH."""
         paths = {}
@@ -454,18 +466,24 @@ def make_pinned_workspace(
         source = base / "sources" / item["owner"] / item["name"]
         sources[item["name"]] = source
         revisions[item["name"]] = run_git("rev-parse", "HEAD", cwd=source).strip()
-    pins = [
-        {
-            **{key: item[key] for key in ("host", "owner", "name")},
-            "revision": revisions[item["name"]],
-        }
-        for item in VALID_ENTRIES
-    ]
-    host = make_host(base / "parent", name=name, manifest=manifest_text(pins))
+    host = make_host(base / "parent", name=name, manifest=_pinned_manifest(revisions))
     write_text(host / ".gitignore", "build/\n")
     run_git("init", "--quiet", "--initial-branch=main", cwd=host)
     commit_all(host, "Add fixture workspace")
     return PinnedWorkspace(host, remotes, sources, revisions)
+
+
+def _pinned_manifest(revisions: Mapping[str, str]) -> str:
+    """Render a manifest that pins each of :data:`VALID_ENTRIES` by name."""
+    return manifest_text(
+        [
+            {
+                **{key: item[key] for key in ("host", "owner", "name")},
+                "revision": revisions[item["name"]],
+            }
+            for item in VALID_ENTRIES
+        ]
+    )
 
 
 # The provenance report format of docs/integration.md, written out here

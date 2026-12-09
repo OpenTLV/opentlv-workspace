@@ -39,11 +39,12 @@ from opentlv_workspace.selection import (
 from opentlv_workspace.verification import Check, Verification
 from tests.support import (
     SYSTEM_GIT,
+    commit_all,
     inventory_text,
     isolate_git,
     make_checkout,
     make_host,
-    make_remote,
+    make_pinned_workspace,
     manifest_text,
     pin,
     run_git,
@@ -88,20 +89,7 @@ def options(args: tuple[str, ...]) -> dict[str, str]:
 def commit(path: Path, text: str) -> str:
     """Change README.md in the checkout ``path``, commit it, and return the SHA."""
     write_text(path / "README.md", text)
-    run_git(
-        "-c",
-        "user.name=Fixture",
-        "-c",
-        "user.email=fixture@example.invalid",
-        "-c",
-        "commit.gpgsign=false",
-        "commit",
-        "--quiet",
-        "--all",
-        f"--message={text.strip()}",
-        cwd=path,
-    )
-    return head(path)
+    return commit_all(path, text.strip())
 
 
 def head(path: Path) -> str:
@@ -159,7 +147,6 @@ class PlanIntegrationTest(unittest.TestCase):
         host = make_host(self.base)
         plan = plan_integration(host, Transport.SSH, git=self.git)
         self.assertEqual(plan.host, host)
-        self.assertIs(plan.transport, Transport.SSH)
         self.assertEqual(plan.git.executable, self.git)
         self.assertEqual(
             plan.components,
@@ -171,7 +158,6 @@ class PlanIntegrationTest(unittest.TestCase):
 
     def test_defaults_to_https(self) -> None:
         plan = plan_integration(make_host(self.base), git=self.git)
-        self.assertIs(plan.transport, Transport.HTTPS)
         self.assertEqual(
             [component.url for component in plan.components],
             [
@@ -219,21 +205,13 @@ class _ScenarioTest(unittest.TestCase):
         self.base = Path(tmp.name).resolve()
         assert SYSTEM_GIT is not None
         self.git = Git(SYSTEM_GIT, "test")
-        self.remotes = self.base / "remotes"
-        isolate_git(self, self.base, remotes=self.remotes)
-        self.parent = self.base / "parent"
-        self.parent.mkdir()
-        self.sources: dict[str, Path] = {}
-        self.revisions: dict[str, str] = {}
-        for repository in INVENTORY:
-            bare = make_remote(self.remotes, repository.owner, repository.name)
-            # Like GitHub, serve any commit reachable from a branch, also to
-            # clients that use protocol version 0.
-            run_git("config", "uploadpack.allowReachableSHA1InWant", "true", cwd=bare)
-            source = self.remotes.parent / "sources" / repository.owner
-            self.sources[repository.name] = source / repository.name
-            self.revisions[repository.name] = head(source / repository.name)
-        self.host = make_host(self.parent)
+        isolate_git(self, self.base, remotes=self.base / "remotes")
+        self.workspace = make_pinned_workspace(self.base)
+        self.host = self.workspace.host
+        self.parent = self.workspace.parent
+        self.remotes = self.workspace.remotes
+        self.sources = self.workspace.sources
+        self.revisions = self.workspace.revisions
 
     def plan(self, **revisions: str) -> IntegrationPlan:
         merged = {**self.revisions, **revisions}
@@ -245,7 +223,7 @@ class _ScenarioTest(unittest.TestCase):
             )
             for repository in INVENTORY
         )
-        return IntegrationPlan(self.host, Transport.SSH, self.git, components)
+        return IntegrationPlan(self.host, self.git, components)
 
     def push(self, name: str, text: str) -> str:
         """Commit to the source of ``name``, push it to the remote, return the SHA."""
@@ -254,20 +232,6 @@ class _ScenarioTest(unittest.TestCase):
         bare = self.remotes / "OpenTLV" / f"{name}.git"
         run_git("push", "--quiet", str(bare), "main", cwd=source)
         return revision
-
-    def make_siblings(self) -> dict[str, Path]:
-        paths = {}
-        for repository in INVENTORY:
-            path = self.parent / repository.directory
-            run_git(
-                "clone",
-                "--quiet",
-                remote_url(repository, Transport.SSH),
-                str(path),
-                cwd=self.parent,
-            )
-            paths[repository.name] = path
-        return paths
 
     def assertProblem(self, selected: Selection, name: str, *fragments: str) -> str:
         checkout = next(
@@ -284,11 +248,10 @@ class _ScenarioTest(unittest.TestCase):
 @unittest.skipIf(SYSTEM_GIT is None, "Git is not installed")
 class SelectSiblingsTest(_ScenarioTest):
     def test_selects_the_existing_checkout_of_each_managed_repository(self) -> None:
-        paths = self.make_siblings()
+        paths = self.workspace.make_siblings()
         selected = select_siblings(self.plan())
         self.assertIs(selected.scenario, Scenario.SIBLING)
         self.assertEqual(selected.directory, self.parent)
-        self.assertTrue(selected.valid, selected.diagnostics)
         self.assertEqual(selected.diagnostics, ())
         self.assertEqual(
             [checkout.path for checkout in selected.checkouts],
@@ -306,7 +269,7 @@ class SelectSiblingsTest(_ScenarioTest):
             self.assertEqual(verified.origin, checkout.component.repository.identity)
 
     def test_selects_only_managed_repositories(self) -> None:
-        self.make_siblings()
+        self.workspace.make_siblings()
         make_checkout(self.parent / "other", origin="git@github.com:OpenTLV/other.git")
         selected = select_siblings(self.plan())
         self.assertEqual(
@@ -315,7 +278,7 @@ class SelectSiblingsTest(_ScenarioTest):
         )
 
     def test_leaves_developer_checkouts_unchanged(self) -> None:
-        paths = self.make_siblings()
+        paths = self.workspace.make_siblings()
         # Work in progress that a fetch, reset, checkout, or clean would
         # change: another branch, a commit ahead of the pin, staged and
         # unstaged changes, and untracked and ignored files.
@@ -357,7 +320,7 @@ class SelectSiblingsTest(_ScenarioTest):
         )
 
     def test_checkout_at_another_revision_is_rejected_unchanged(self) -> None:
-        paths = self.make_siblings()
+        paths = self.workspace.make_siblings()
         newer = self.push("opentlv", "newer\n")
         run_git("pull", "--quiet", "--ff-only", cwd=paths["opentlv"])
         before = snapshot(self.base)
@@ -376,7 +339,7 @@ class SelectSiblingsTest(_ScenarioTest):
         self.assertEqual(snapshot(self.base), before)
 
     def test_dirty_checkout_is_rejected_unchanged(self) -> None:
-        paths = self.make_siblings()
+        paths = self.workspace.make_siblings()
         write_text(paths["opentlv"] / "README.md", "unstaged\n")
         write_text(paths["opentlv"] / "untracked.txt", "untracked\n")
         before = snapshot(self.base)
@@ -390,12 +353,11 @@ class SelectSiblingsTest(_ScenarioTest):
         self.assertEqual(snapshot(self.base), before)
 
     def test_missing_checkout_is_reported_and_never_cloned(self) -> None:
-        paths = self.make_siblings()
+        paths = self.workspace.make_siblings()
         missing = paths[".github"]
         remove_tree(missing)
         before = snapshot(self.base)
         selected = select_siblings(self.plan())
-        self.assertFalse(selected.valid)
         self.assertEqual(len(selected.checkouts), 2)
         problem = self.assertProblem(
             selected, ".github", "is missing", "never clones", "bootstrap.py"
@@ -411,7 +373,7 @@ class SelectSiblingsTest(_ScenarioTest):
         self.assertEqual(snapshot(self.base), before)
 
     def test_conflicting_checkout_is_reported_unchanged(self) -> None:
-        self.make_siblings()
+        self.workspace.make_siblings()
         wrong = self.parent / "opentlv"
         run_git(
             "remote", "set-url", "origin", "git@github.com:Other/opentlv.git", cwd=wrong
@@ -427,7 +389,7 @@ class SelectSiblingsTest(_ScenarioTest):
         self.assertEqual(snapshot(self.base), before)
 
     def test_directory_that_is_not_a_checkout_is_reported(self) -> None:
-        self.make_siblings()
+        self.workspace.make_siblings()
         remove_tree(self.parent / ".github")
         (self.parent / ".github").mkdir()
         selected = select_siblings(self.plan())
@@ -456,7 +418,7 @@ class RemoteCheckoutsTest(_ScenarioTest):
         with remote_checkouts(plan, base=self.temporary) as selected:
             root = selected.directory
             self.assertIs(selected.scenario, Scenario.REMOTE)
-            self.assertTrue(selected.valid, selected.diagnostics)
+            self.assertEqual(selected.diagnostics, ())
             self.assertEqual(root.parent, self.temporary)
             self.assertTrue(root.name.startswith(TEMPORARY_PREFIX))
             self.assertEqual(sorted(os.listdir(root)), [".github", "opentlv"])
@@ -492,16 +454,16 @@ class RemoteCheckoutsTest(_ScenarioTest):
         with mock.patch.object(tempfile, "tempdir", str(self.temporary)):
             with remote_checkouts(self.plan()) as selected:
                 self.assertEqual(selected.directory.parent, self.temporary)
-                self.assertTrue(selected.valid, selected.diagnostics)
+                self.assertEqual(selected.diagnostics, ())
         self.assertEqual(os.listdir(self.temporary), [])
 
     def test_leaves_developer_checkouts_and_remotes_unchanged(self) -> None:
-        paths = self.make_siblings()
+        paths = self.workspace.make_siblings()
         write_text(paths["opentlv"] / "untracked.txt", "keep\n")
         self.push("opentlv", "newer\n")
         before = snapshot(self.base)
         with remote_checkouts(self.plan(), base=self.temporary) as selected:
-            self.assertTrue(selected.valid, selected.diagnostics)
+            self.assertEqual(selected.diagnostics, ())
         self.assertEqual(snapshot(self.base), before)
 
     def test_removes_the_directory_when_the_block_fails(self) -> None:
@@ -516,7 +478,6 @@ class RemoteCheckoutsTest(_ScenarioTest):
         with remote_checkouts(
             self.plan(opentlv=UNKNOWN_COMMIT), base=self.temporary
         ) as selected:
-            self.assertFalse(selected.valid)
             problem = self.assertProblem(
                 selected,
                 "opentlv",
@@ -554,7 +515,7 @@ class RemoteCheckoutsTest(_ScenarioTest):
 
         with mock.patch.object(selection, "run_bounded", side_effect=record):
             with remote_checkouts(self.plan(), base=self.temporary) as selected:
-                self.assertTrue(selected.valid, selected.diagnostics)
+                self.assertEqual(selected.diagnostics, ())
         names = [subcommand(args)[0] for args, _ in calls]
         self.assertEqual(
             sorted(set(names)), ["checkout", "config", "fetch", "init", "remote"]
@@ -655,7 +616,7 @@ class RemoteCheckoutsTest(_ScenarioTest):
         marker.unlink()
 
         with remote_checkouts(self.plan(), base=self.temporary) as selected:
-            self.assertTrue(selected.valid, selected.diagnostics)
+            self.assertEqual(selected.diagnostics, ())
             for checkout in selected.checkouts:
                 git_dir = checkout.path / ".git"
                 self.assertFalse((git_dir / "template-marker").exists())

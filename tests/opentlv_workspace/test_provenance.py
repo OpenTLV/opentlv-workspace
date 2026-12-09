@@ -26,7 +26,7 @@ from opentlv_workspace.provenance import (
     build_report,
     collect_evidence,
     inspect_workspace,
-    path_redactor,
+    make_redactor,
     render_report,
     write_report,
 )
@@ -40,12 +40,10 @@ from opentlv_workspace.selection import (
 from opentlv_workspace.verification import Check
 from tests.support import (
     SYSTEM_GIT,
-    VALID_PINS,
     commit_all,
     isolate_git,
     make_checkout,
     make_pinned_workspace,
-    manifest_text,
     report_violations,
     run_git,
     snapshot,
@@ -187,7 +185,8 @@ class SiblingProvenanceTest(_ProvenanceTest):
 
     def test_failed_checks_record_what_was_observed(self) -> None:
         paths = self.workspace.make_siblings()
-        newer = commit_all_file(paths["opentlv"], "newer.txt")
+        write_text(paths["opentlv"] / "newer.txt", "newer\n")
+        newer = commit_all(paths["opentlv"], "Add a newer commit")
         write_text(paths[".github"] / "untracked.txt", "untracked\n")
         before = snapshot(self.base)
         report = self.report(Scenario.SIBLING)
@@ -270,10 +269,7 @@ class SiblingProvenanceTest(_ProvenanceTest):
         self.assertNoPaths(report)
 
     def test_invalid_manifest_still_records_the_workspace(self) -> None:
-        pins = [dict(item) for item in VALID_PINS]
-        pins[1]["revision"] = "main"
-        write_text(self.host / "integration.toml", manifest_text(pins))
-        commit_all(self.host, "Pin a branch")
+        self.workspace.pin({"opentlv": "main"})
         report = self.report(Scenario.SIBLING)
         self.assertEqual(report["status"], "failed")
         self.assertEqual(report["workspace"]["status"], "verified")
@@ -340,11 +336,7 @@ class RemoteProvenanceTest(_ProvenanceTest):
         self.assertEqual(first, second)
 
     def test_failed_checkout_records_no_evidence(self) -> None:
-        pins = [dict(item) for item in VALID_PINS]
-        pins[0]["revision"] = self.revisions[".github"]
-        pins[1]["revision"] = UNKNOWN_COMMIT
-        write_text(self.host / "integration.toml", manifest_text(pins))
-        commit_all(self.host, "Pin an unknown commit")
+        self.workspace.pin({"opentlv": UNKNOWN_COMMIT})
         report = self.report(Scenario.REMOTE)
         self.assertEqual(report["status"], "failed")
         self.assertEqual(self.entry(report, ".github")["status"], "verified")
@@ -490,26 +482,11 @@ class InspectWorkspaceTest(unittest.TestCase):
         self.assertEqual(snapshot(self.base), before)
 
 
-class PathRedactorTest(unittest.TestCase):
-    def evidence(
-        self, host: Path, directory: Path | None, temporary: Path | None = None
-    ) -> Evidence:
-        return Evidence(
-            Scenario.SIBLING,
-            host,
-            None,
-            WorkspaceEvidence(checked=False),
-            (),
-            (),
-            directory,
-            (),
-            temporary,
-        )
-
+class MakeRedactorTest(unittest.TestCase):
     def test_replaces_a_chosen_temporary_directory_as_a_whole(self) -> None:
         base = Path(tempfile.gettempdir()).resolve() / "redaction"
         chosen = base / "tmprb45o35w" / "file"
-        redact = path_redactor(self.evidence(base / "host", None, chosen))
+        redact = make_redactor(base / "host", None, chosen)
         self.assertEqual(
             redact(f"{chosen}: cannot be created"), "<temporary>: cannot be created"
         )
@@ -520,7 +497,7 @@ class PathRedactorTest(unittest.TestCase):
 
     def test_replaces_the_paths_of_the_run_longest_first(self) -> None:
         base = Path(tempfile.gettempdir()).resolve() / "redaction"
-        redact = path_redactor(self.evidence(base / "parent" / "host", base / "parent"))
+        redact = make_redactor(base / "parent" / "host", base / "parent", None)
         self.assertEqual(
             redact(f"{base / 'parent' / 'host'}: {base / 'parent' / 'opentlv'}"),
             f"<workspace>: <checkouts>{os.sep}opentlv",
@@ -532,7 +509,7 @@ class PathRedactorTest(unittest.TestCase):
 
     def test_does_not_replace_a_longer_name(self) -> None:
         base = Path(tempfile.gettempdir()).resolve() / "redaction"
-        redact = path_redactor(self.evidence(base / "host", base / "parent"))
+        redact = make_redactor(base / "host", base / "parent", None)
         self.assertEqual(
             redact(f"{base / 'parent-2'}"),
             f"<temporary>{os.sep}redaction{os.sep}parent-2",
@@ -540,12 +517,12 @@ class PathRedactorTest(unittest.TestCase):
 
     def test_never_replaces_a_root(self) -> None:
         root = Path(Path.cwd().anchor)
-        redact = path_redactor(self.evidence(root, root))
+        redact = make_redactor(root, root, None)
         self.assertEqual(redact("no paths here"), "no paths here")
 
     def test_case_matters_only_where_paths_are_case_sensitive(self) -> None:
         base = Path("/") / "Work" / "redaction"
-        redact = path_redactor(self.evidence(base / "host", base / "parent"))
+        redact = make_redactor(base / "host", base / "parent", None)
         text = str(base / "host").upper()
         if sys.platform == "win32":
             self.assertEqual(redact(text), "<workspace>")
@@ -576,12 +553,6 @@ class WriteReportTest(unittest.TestCase):
             write_report(path, {"status": "passed"})
         self.assertEqual(os.listdir(self.base), ["report.json"])
         self.assertTrue(path.is_dir())
-
-
-def commit_all_file(path: Path, name: str) -> str:
-    """Add the file ``name`` to the checkout ``path``, commit it, return the SHA."""
-    write_text(path / name, f"{name}\n")
-    return commit_all(path, f"Add {name}")
 
 
 if __name__ == "__main__":

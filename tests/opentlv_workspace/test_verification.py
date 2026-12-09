@@ -24,10 +24,10 @@ from opentlv_workspace.verification import (
     Verification,
     check_outcome,
     verify,
-    verify_checkout,
 )
 from tests.support import (
     SYSTEM_GIT,
+    commit_all,
     isolate_git,
     make_checkout,
     run_git,
@@ -43,20 +43,7 @@ READ_ONLY_COMMANDS = {"rev-parse", "remote", "ls-files", "status"}
 def commit(path: Path, text: str) -> str:
     """Change README.md in ``path``, commit it, and return the new SHA."""
     write_text(path / "README.md", text)
-    run_git(
-        "-c",
-        "user.name=Fixture",
-        "-c",
-        "user.email=fixture@example.invalid",
-        "-c",
-        "commit.gpgsign=false",
-        "commit",
-        "--quiet",
-        "--all",
-        f"--message={text.strip()}",
-        cwd=path,
-    )
-    return head(path)
+    return commit_all(path, text.strip())
 
 
 def head(path: Path) -> str:
@@ -115,8 +102,7 @@ class VerifyCheckoutTest(unittest.TestCase):
         self.revision = head(self.path)
 
     def verify(self, revision: str | None = None) -> CheckoutStatus:
-        target = Target(OPENTLV, self.path, SSH_URL)
-        return verify_checkout(target, revision or self.revision, self.git)
+        return self.evidence(revision).status
 
     def assertVerified(self) -> None:
         status = self.verify()
@@ -150,7 +136,6 @@ class VerifyCheckoutTest(unittest.TestCase):
         self.assertEqual(result.origin, "github.com/OpenTLV/opentlv")
         self.assertEqual(result.revision, self.revision)
         self.assertEqual({result.outcome(check) for check in Check}, {Outcome.PASSED})
-        self.assertEqual(result.status, self.verify())
 
     def test_records_the_failed_check_and_what_it_observed(self) -> None:
         # Each case: a change to a fresh checkout, the check that fails, and
@@ -219,7 +204,6 @@ class VerifyCheckoutTest(unittest.TestCase):
                 self.assertIs(result.failed, failed)
                 self.assertEqual(result.origin, origin)
                 self.assertEqual(result.revision, expected)
-                self.assertEqual(result.status, self.verify())
                 self.assertIs(result.outcome(failed), Outcome.FAILED)
 
     def test_checkout_without_a_commit_records_no_revision(self) -> None:
