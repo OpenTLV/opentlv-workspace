@@ -23,6 +23,9 @@ pinned Core revision with the commands that its README documents.
 pinned revisions, so a fresh clone can run full integration, and the
 manually started [Full integration workflow](docs/ci.md#full-integration)
 runs it on hosted Linux, Windows, and macOS runners.
+`scripts/release_snapshot.py` writes and verifies the release snapshot
+that binds a release candidate commit to its pins and to passed Full
+integration reports of that commit.
 
 The managed repositories are cloned next to this checkout, and
 `opentlv.code-workspace` opens them together in VS Code. To set up the

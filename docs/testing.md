@@ -257,6 +257,18 @@ two test modules. They fetch the pins from the fixture remotes:
 | Existing paths | An existing checkout, file, or directory, or a path that cannot be inspected, is reported, every such path is named, no Git command runs, and nothing changes. | `test_pinned_siblings.py` |
 | End to end | Prepared siblings let `scripts/run_full_integration.py` pass on a fresh host checkout, as in the hosted workflow. An existing sibling, checkouts that fail because the HTTPS transport is refused and are kept, and an invalid manifest exit with `1`, and a usage error with `2`. | `test_checkout_pinned_siblings.py` runs both scripts against the pinned fixtures. |
 
+The [release snapshot](integration.md#release-snapshot) of [#96] has two
+test modules. Their aggregated reports are written out from the documented
+format and checked with `full_report_violations()`, and the expected
+snapshot is written out in the test instead of built by the code:
+
+| Area | Required coverage | Tests |
+| --- | --- | --- |
+| Evidence | Passed reports with and without the smoke, from any platform, transport, and durations, and reports that full integration writes are accepted. A failed run, another workspace revision, tampered, missing, repeated, or reordered pins, a scenario or smoke that did not pass, incomplete coverage, an unknown contract, listed problems, another schema or version, unknown or missing keys, a repeated JSON key, NaN, and malformed options, platforms, or durations are rejected. | `test_snapshot.py` |
+| Generation | The snapshot binds the candidate revision, its pins, and the digest of each report. The same candidate and reports give the same bytes from another clone and in any order, and only the digest changes for a new report. A wrong `--revision`, a dirty candidate, changed or invalid pins, no, repeated, or ambiguous reports, and missing Git write no snapshot, and the candidate checkout does not change. | `test_snapshot.py` |
+| Verification | A generated snapshot verifies. A tampered pin, workspace revision, digest, coverage, or key, other evidence, a moved candidate, and an unreadable, malformed, other-version, or non-canonical snapshot fail, and the candidate checkout does not change. | `test_snapshot.py` |
+| End to end | `generate` writes the default snapshot under the ignored `build/` directory, again with the same bytes, and `verify` accepts it. A wrong revision writes nothing, an unwritable output and a tampered snapshot exit with `1`, and usage errors with `2`. | `test_release_snapshot.py` runs `scripts/release_snapshot.py` against a fixture candidate. |
+
 The Full integration workflow itself is not run by the suite. The
 [workflow analyzers](ci.md#workflow-analyzers) check it, and its hosted
 runs are its validation.
@@ -353,10 +365,13 @@ run reports two.
 ### Local runs
 
 Each run used `python scripts/run_tests.py --python <version>`, offline,
-from a checkout that contains this document. The suite has 554 tests.
+from a checkout that contains this document. The suite has 587 tests.
 
 | Date | Platform | Python | Git | Result |
 | --- | --- | --- | --- | --- |
+| 2026-12-09 | Windows 10 22H2 (10.0.19045), x86-64, NTFS | CPython 3.11.9 | 2.56.1.windows.1 | 582 passed, 5 skipped as expected |
+| 2026-12-09 | Windows 10 22H2 (10.0.19045), x86-64, NTFS | CPython 3.14.10 | 2.56.1.windows.1 | 582 passed, 5 skipped as expected |
+| 2026-12-09 | Ubuntu 26.04.1 LTS on WSL 2, x86-64, tmpfs temporary directory | CPython 3.14.4 | 2.53.0 | 585 passed, 2 skipped as expected |
 | 2026-12-09 | Windows 10 22H2 (10.0.19045), x86-64, NTFS | CPython 3.14.10 | 2.56.1.windows.1 | 549 passed, 5 skipped as expected |
 | 2026-12-09 | Ubuntu 26.04.1 LTS on WSL 2, x86-64, tmpfs temporary directory | CPython 3.14.4 | 2.53.0 | 552 passed, 2 skipped as expected |
 | 2026-12-08 | Windows 10 22H2 (10.0.19045), x86-64, NTFS | CPython 3.11.9 | 2.56.1.windows.1 | 559 passed, 5 skipped as expected |
@@ -376,6 +391,7 @@ from a checkout that contains this document. The suite has 554 tests.
 The Windows runs had no symbolic link privilege, so the symbolic link
 tests ran only on Linux. On Linux the checkout was on the Windows drive and
 the test fixtures in the Linux temporary directory `/tmp`, a tmpfs. The
+last two rows of 2026-12-09 record the earlier suite of 554 tests, the
 row of 2026-12-08 records the earlier suite of 564 tests, the rows of
 2026-12-07 the suite of 479 tests, the rows of 2026-12-04 the suite of
 377 tests, and the rows of 2026-12-03 the suite of 215 tests; CPython 3.11
@@ -424,3 +440,4 @@ Python version that the matrix does not cover.
 [Tests #47322357276]: https://github.com/OpenTLV/opentlv-workspace/actions/runs/47322357276
 [#9]: https://github.com/OpenTLV/opentlv-workspace/issues/9
 [#10]: https://github.com/OpenTLV/opentlv-workspace/issues/10
+[#96]: https://github.com/OpenTLV/opentlv-workspace/issues/96

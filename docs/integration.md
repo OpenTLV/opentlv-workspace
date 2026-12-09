@@ -14,7 +14,8 @@ which checkouts integration uses, the provenance report that records them,
 how full integration checks both scenarios and what coverage it gives each
 repository, the Core smoke that builds and runs the pinned Core revision,
 the aggregated report that combines their evidence, how to reproduce a
-full integration run locally and in CI, and how pins are reviewed and
+full integration run locally and in CI, the release snapshot that binds a
+release candidate to its pins and evidence, and how pins are reviewed and
 changed.
 
 The manifest is separate from developer bootstrap. Bootstrap prepares
@@ -1178,6 +1179,254 @@ step; the aggregated report of each platform, in the artifacts of the run,
 records them in milliseconds. Record a new row only for a run that passed,
 with the toolchain that its smoke report records. Clang 18, x86, and
 shared libraries, which Core's CI also builds, have no recorded smoke.
+
+## Release snapshot
+
+`scripts/release_snapshot.py` binds a Workspace release candidate to the
+evidence that it was integrated. Its snapshot is a small JSON file that
+names the candidate commit, the reviewed pins of that commit's
+`integration.toml`, and the passed
+[aggregated reports](#aggregated-report) of Full integration of that
+commit. Anyone who has the candidate commit and the same reports can check
+the snapshot again with `verify`. The snapshot publishes nothing, changes
+no pin, and leaves the provenance and aggregated report formats unchanged;
+the release workflow consumes it.
+
+The snapshot reuses the existing checks and repeats none of them. The
+candidate checkout is checked like the host checkout of a
+[provenance report](#workspace-revision), and the pins are read with the
+validation that [full integration](#scenario-outcomes) uses. Only the
+aggregated report, which no other script reads, is judged here.
+
+### Generating and verifying a snapshot
+
+Run it from any directory, with one `--evidence` option for each
+aggregated report, for example one per platform of the
+[Full integration workflow](ci.md#full-integration):
+
+```sh
+python scripts/release_snapshot.py generate --revision <candidate SHA> --evidence linux/full-integration.json --evidence windows/full-integration.json --evidence macos/full-integration.json
+python scripts/release_snapshot.py verify build/release/snapshot.json --revision <candidate SHA> --evidence linux/full-integration.json --evidence windows/full-integration.json --evidence macos/full-integration.json
+```
+
+| Option | Meaning |
+| --- | --- |
+| `generate` | Check the candidate and its evidence, and write the snapshot. |
+| `verify SNAPSHOT` | Check that `SNAPSHOT` is exactly the snapshot that `generate` writes for the candidate and the same evidence. |
+| `--evidence PATH` | An aggregated report, `full-integration.json`. Required at least once; repeat it for each report. The order does not matter. |
+| `--revision SHA` | The full 40-digit commit SHA that the candidate checkout must be at. Optional; without it, the commit at `HEAD` is the candidate. |
+| `--output PATH` | Only with `generate`: where to write the snapshot. The default is `build/release/snapshot.json` in the candidate checkout, which Git ignores. An existing file is replaced. |
+| `--git PATH` | The Git executable. The default is found on the absolute `PATH` directories. |
+| `--root PATH` | The candidate checkout. The default is the checkout of the script. |
+
+`generate` collects every problem, prints one `error:` line on standard
+error for each, and writes the snapshot only if it finds none:
+
+1. The candidate checkout must be the root of a Git work tree with a
+   commit, no hidden changes, and a clean work tree, as for the
+   [workspace revision](#workspace-revision), and at `--revision` if it is
+   given.
+2. The inventory and the manifest of the candidate must be valid, as
+   [validation](#validation) describes.
+3. At least one report must be given. Each one is read once, and the
+   SHA-256 digest of exactly the bytes that were read identifies it. A
+   report is accepted only if it is a JSON object without a repeated key
+   or a NaN or infinite number, and it is an aggregated report of version
+   `1` with the documented keys in their order that:
+   - says `"passed"` and lists no problem;
+   - records the candidate commit as the workspace revision;
+   - records a documented transport and a smoke scenario of `"sibling"`,
+     `"remote"`, or `null`;
+   - shows `sibling` and `remote` as passed with exit status `0` and their
+     reports `sibling.json` and `remote.json`, and the `core-smoke` run as
+     passed with `core-smoke/report.json` if the smoke was requested, and
+     as `not-requested` without a report otherwise;
+   - lists exactly the pins of the candidate, once each and in inventory
+     order, each with the pinned revision as the actual revision of both
+     scenarios, `verified_in` both scenarios, the
+     [runtime contract](#coverage) of the repository, and `runtime`
+     coverage with the pinned revision as the actual revision of the smoke
+     only for Core with a requested smoke, `checkout-only` coverage and no
+     smoke revision otherwise;
+   - has a well-formed `platform` and `durations_ms`, whose values are not
+     otherwise compared.
+4. No two reports may have the same content, and no two may record the
+   same `system` and `machine`, so that it is never ambiguous which run
+   stands for a platform.
+
+`verify` runs the same checks and then compares the snapshot with the one
+that `generate` would write. Each difference is named by its path, such as
+`repositories[1].revision` or `evidence[0].sha256`, and a snapshot with the
+same values in another layout, key order, or line ending is rejected as
+not canonical.
+
+| Exit status | Meaning |
+| --- | --- |
+| `0` | `generate` wrote the snapshot, or `verify` verified it. |
+| `1` | A check failed, or the snapshot cannot be read or written. `generate` writes nothing then and leaves an existing file at the output path unchanged. |
+| `2` | Usage error, including a `--revision` that is not a full commit SHA. Nothing is checked or written. |
+
+The console output names the candidate revision, the pins, and each
+accepted report with its platform and digest, and keeps absolute paths.
+
+### Snapshot format
+
+The snapshot is a JSON object encoded in UTF-8 with LF line endings and
+two-space indentation, with the keys in this order:
+
+| Key | Value |
+| --- | --- |
+| `schema` | Always `"opentlv-workspace-release-snapshot"`. |
+| `schema_version` | The snapshot format version. The current version is `1`. |
+| `workspace` | An object with `repository`, always `"github.com/OpenTLV/opentlv-workspace"`, and `revision`, the full commit SHA of the candidate. |
+| `repositories` | One object per pin of the candidate, in inventory order, with `directory`, the inventory `directory`, `repository`, the repository identity, and `revision`, the pinned commit. |
+| `evidence` | One [evidence entry](#evidence-entries) per accepted report, ordered by platform `system` and `machine`, with `null` first, and then by digest. |
+
+#### Evidence entries
+
+| Key | Value |
+| --- | --- |
+| `sha256` | The SHA-256 digest of the bytes of the report, in lowercase hexadecimal. |
+| `schema` | The `schema` of the report, `"opentlv-full-integration"`. |
+| `schema_version` | The `schema_version` of the report, `1`. |
+| `status` | The `status` of the report, always `"passed"`. |
+| `platform` | The `platform` of the report. |
+| `options` | The `options` of the report. |
+| `runs` | The outcome of each run of the report, by name: `sibling`, `remote`, and `core-smoke`. |
+| `coverage` | The coverage class of each pinned repository, by inventory directory, in inventory order. |
+
+A snapshot of the candidate with reports from Linux and macOS, with
+illustrative digests:
+
+```json
+{
+  "schema": "opentlv-workspace-release-snapshot",
+  "schema_version": 1,
+  "workspace": {
+    "repository": "github.com/OpenTLV/opentlv-workspace",
+    "revision": "884d5be534f7c8c9a3f312e369c65ff6a80f60e9"
+  },
+  "repositories": [
+    {
+      "directory": ".github",
+      "repository": "github.com/OpenTLV/.github",
+      "revision": "db813248c730dd29b217ad90d6a85a562ed98cd6"
+    },
+    {
+      "directory": "opentlv",
+      "repository": "github.com/OpenTLV/opentlv",
+      "revision": "e5e559376b1063980c60f03342d9ed1d21a201b9"
+    }
+  ],
+  "evidence": [
+    {
+      "sha256": "3f0c2a5be7c1d7d4b1e2f3a4b5c6d7e8f90112233445566778899aabbccddeef",
+      "schema": "opentlv-full-integration",
+      "schema_version": 1,
+      "status": "passed",
+      "platform": {
+        "system": "Darwin",
+        "machine": "arm64",
+        "python": "3.11.9"
+      },
+      "options": {
+        "transport": "https",
+        "core_smoke": null
+      },
+      "runs": {
+        "sibling": "passed",
+        "remote": "passed",
+        "core-smoke": "not-requested"
+      },
+      "coverage": {
+        ".github": "checkout-only",
+        "opentlv": "checkout-only"
+      }
+    },
+    {
+      "sha256": "9a8b7c6d5e4f30211203f4e5d6c7b8a9f0e1d2c3b4a5968778695a4b3c2d1e0f",
+      "schema": "opentlv-full-integration",
+      "schema_version": 1,
+      "status": "passed",
+      "platform": {
+        "system": "Linux",
+        "machine": "x86_64",
+        "python": "3.11.9"
+      },
+      "options": {
+        "transport": "https",
+        "core_smoke": "remote"
+      },
+      "runs": {
+        "sibling": "passed",
+        "remote": "passed",
+        "core-smoke": "passed"
+      },
+      "coverage": {
+        ".github": "checkout-only",
+        "opentlv": "runtime"
+      }
+    }
+  ]
+}
+```
+
+The snapshot contains no time stamp, duration, path, host name, or remote
+URL. Problems are never copied into it, because a passed report lists
+none.
+
+### Reproducibility
+
+The same candidate commit and the same report files give the same snapshot
+bytes. The location and the name of the checkout and of the reports, the
+order of the `--evidence` options, and the platform and Python version
+that run `generate` do not change them.
+
+What may legitimately vary between snapshots of one candidate is only the
+evidence that they bind:
+
+- A new Full integration run of the same candidate writes new reports with
+  other durations, so their `sha256` differs even when everything else is
+  the same.
+- A run on another runner image or Python version records another
+  `platform`, and a run with other workflow inputs other `options`, `runs`,
+  and `coverage`.
+- The set of entries depends on which reports are given.
+
+`workspace` and `repositories` never vary for one candidate commit. To
+compare the evidence of two runs, compare everything except
+`evidence[].sha256`.
+
+### What a snapshot establishes
+
+A verified snapshot shows that the candidate checkout is at the recorded
+commit, that its pins are the recorded ones, and that each given report
+says Full integration passed for exactly that commit and those pins. The
+digest binds the snapshot to the exact report files.
+
+It does not show where a report came from. That the reports are the
+artifacts of a hosted Full integration run of the candidate commit is for
+the release gate to establish, and that each pinned commit exists and was
+reviewed is established by the [pin review](#reviewing-and-changing-pins).
+
+### What generating a snapshot changes
+
+`generate` and `verify` only read the candidate checkout and the reports;
+they change no checkout and run nothing from a managed repository.
+`generate` writes only the snapshot, to a new file next to the output path
+that then replaces it, so the path never holds a partial snapshot. Keep the
+output in a directory that Git ignores, such as the default under
+`build/`, or outside the candidate checkout: a snapshot that Git sees as an
+untracked file makes the next `verify` fail the clean work tree check.
+
+### Snapshot versioning
+
+`schema_version` identifies the keys and values in this section, under the
+same rules as the [provenance report version](#report-versioning). A
+consumer rejects a version that it does not support. Each evidence entry
+records the `schema` and `schema_version` of its report, and `generate`
+accepts only version `1` of the aggregated report; accepting another
+version of it is a change of the rules in this section.
 
 ## Platform limitations
 
