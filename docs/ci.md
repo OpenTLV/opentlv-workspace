@@ -9,8 +9,9 @@ This document describes the GitHub Actions workflows of the workspace, what
 each one checks, how their security is restricted, and how to reproduce
 them locally. The workflows that run on pull requests and pushes run only
 workspace-owned checks and never clone, build, or test a managed
-repository. Only the Full integration workflow, which a maintainer starts,
-checks out the pinned commits of the managed repositories and builds Core.
+repository. Only the Full integration workflow, which a maintainer starts
+directly or through the Release workflow, checks out the pinned commits of
+the managed repositories and builds Core.
 
 ## Workflows
 
@@ -20,6 +21,7 @@ checks out the pinned commits of the managed repositories and builds Core.
 | Tests | `.github/workflows/tests.yml` | Pull requests targeting `main`, pushes to `main`, manual dispatch | `tests` | Runs the inventory check and the offline workspace tests on Windows, Linux, and macOS with every supported CPython release, and fails on an unexpected skip |
 | Workflow analyzers | `.github/workflows/workflow-analyzers.yml` | Pull requests targeting `main`, pushes to `main`, manual dispatch | `workflow-analyzers` | Checks every workflow with actionlint, and every workflow and the Dependabot configuration with zizmor |
 | Full integration | `.github/workflows/full-integration.yml` | Manual dispatch, calls from another workflow of this repository | `full-integration` | Checks out the pinned commits, runs full integration of both checkout scenarios on Linux, Windows, and macOS, with the Core smoke on Linux and Windows and checkout provenance only on macOS, and uploads the reports |
+| Release | `.github/workflows/release.yml` | Manual dispatch on `main` | `candidate`, `release-gate` | Captures the reviewed candidate commit, runs Full integration of it with the Core smoke in each checkout scenario, and accepts the candidate only with complete evidence of exactly that commit; see [release gate](#release-gate) |
 
 The `quality` and `workflow-analyzers` jobs run on GitHub-hosted
 Ubuntu 24.04 x86-64 runners with CPython 3.11, the [supported minimum](layout.md#python-support).
@@ -145,11 +147,15 @@ zizmor --offline --strict-collection --collect=workflows,dependabot .
 
 #### Suppressions
 
-There are no suppressions. Fix a finding instead of suppressing it. If an
-exception is unavoidable, use an inline `# zizmor: ignore[<rule>]` comment
-on the affected line, never a configuration file or a whole-rule ignore.
-Record the security rationale next to the comment and in this section, and
-describe the remaining risk in the pull request.
+Fix a finding instead of suppressing it. If an exception is unavoidable,
+use an inline `# zizmor: ignore[<rule>]` comment on the affected line, never
+a configuration file or a whole-rule ignore. Record the security rationale
+next to the comment and in this section, and describe the remaining risk in
+the pull request.
+
+| Location | Rule | Rationale |
+| --- | --- | --- |
+| The `full-remote` and `full-sibling` jobs of `.github/workflows/release.yml` | `self-repository` | zizmor asks for GitHub's `$/` self-repository syntax instead of `./.github/workflows/full-integration.yml`, but actionlint 1.7.12, the latest release, rejects `$/` in a reusable workflow call. GitHub reads a local reusable workflow from the commit of the calling run, and a job that calls one has no earlier step that could change the file, so the runtime file system risk that the rule addresses does not apply. The remaining difference is that a policy that requires pinned references does not count `./` as pinned. Switch to `$/` once actionlint accepts it. |
 
 #### Running the analyzers locally
 
@@ -192,8 +198,8 @@ The `Full integration` workflow runs
 on hosted runners. No pull request or push triggers it, so it never slows
 down or blocks the pull request checks. A maintainer starts it on the
 **Actions** tab or with `gh workflow run full-integration.yml`, or another
-workflow of this repository calls it with `workflow_call`, for example
-before a release. [Reproducing full integration](integration.md#reproducing-full-integration)
+workflow of this repository calls it with `workflow_call`, as the
+[release gate](#release-gate) does. [Reproducing full integration](integration.md#reproducing-full-integration)
 gives the local commands.
 
 | Input | Values | Default | Meaning |
@@ -240,7 +246,8 @@ Each platform is a job named `full integration (<runner image>)`:
   checkouts failed, so that its reports record why the sibling scenario
   fails.
 - **Artifacts.** The job uploads `build/integration/full/` of the workspace
-  checkout as the artifact `full-integration-<runner image>` whenever full
+  checkout as the artifact `full-integration-<core-smoke>-<runner image>`,
+  such as `full-integration-remote-ubuntu-24.04`, whenever full
   integration ran, also after a failure: `sibling.json`, `remote.json`, the
   report and logs of a smoke under `core-smoke/`, and `full-integration.json`
   with the workspace revision, the pins, the platform, the coverage, the
@@ -259,17 +266,135 @@ Each platform is a job named `full integration (<runner image>)`:
 - **Network.** The checkouts are fetched from GitHub over HTTPS without
   credentials. Git never prompts, so a repository that is not public fails
   its checkout.
-- **Concurrency.** Runs are never cancelled by another run.
+- **Concurrency.** Runs are never cancelled by another run. The group
+  includes the `core-smoke` input, so the two calls of one release run
+  run side by side.
 
 A `macos-15` job can wait for a runner, as described in
 [runner capacity](#runner-capacity); re-run it instead of ignoring it.
 
+### Release gate
+
+The `Release` workflow is the release workflow of the workspace. Its
+release gate accepts a candidate commit only with complete, passed Full
+integration evidence of exactly that commit, produced in the same run. The
+workflow publishes nothing yet: the signed tag and the GitHub Release will
+be a later job that needs `release-gate`. No pull request or push triggers
+it. A maintainer dispatches it on `main` with the commit that was reviewed
+as the candidate:
+
+```sh
+gh workflow run release.yml --ref main -f candidate-sha=<full commit SHA>
+```
+
+| Input | Meaning |
+| --- | --- |
+| `candidate-sha` | Required. The full 40-digit lowercase commit SHA of the reviewed candidate. It must be the commit at the tip of `main` when the workflow is dispatched. |
+
+| Job (check name) | What it does |
+| --- | --- |
+| `candidate` | Fails unless the run is a `workflow_dispatch` on `refs/heads/main`, `main` is protected, and `candidate-sha` is the dispatch commit. It outputs that commit, so every later job uses the commit captured once at dispatch. |
+| `full-remote`, `full-sibling` | Call [Full integration](#full-integration) at the dispatch commit with `core-smoke` set to `remote` and to `sibling`. Each run checks both checkout scenarios on all three platforms, so the six platform jobs and both aggregate jobs, such as `full-remote / full integration (ubuntu-24.04)` and `full-sibling / full-integration`, are reported as checks of the release run. |
+| `release-gate` | Runs with `if: always()`, so it fails instead of going missing when a job that it needs failed, was cancelled, or was skipped. It checks the evidence with `scripts/release_gate.py` and uploads the two release snapshots as the artifact `release-snapshots`. |
+
+GitHub fixes the commit of a run when it is dispatched, also for its
+re-runs, so the called workflows check out the captured commit even when
+`main` advances during the run. The gate does not rely on that alone. It
+requires `candidate`, `full-remote`, and `full-sibling` to have succeeded
+and the captured commit to be the commit of the run. It then saves the
+GitHub API records of the run, of the latest attempt of each of its jobs,
+and of its artifacts, downloads the `full-integration-*` artifacts of the
+run, and runs:
+
+```sh
+python scripts/release_gate.py --revision <candidate SHA> --run-id <run ID> --run run.json --jobs jobs.json --artifacts artifacts.json --evidence <artifacts directory>
+```
+
+The script collects every problem, prints one `error:` line on standard
+error for each, and writes the snapshots only if it finds none:
+
+1. **Run.** The run is of the repository `OpenTLV/opentlv-workspace`, also
+   as its head repository, with the workflow file
+   `.github/workflows/release.yml`, the event `workflow_dispatch`, the
+   branch `main`, and the candidate as its commit.
+2. **Jobs.** The list of jobs is complete. `candidate` and the three
+   platform jobs and the aggregate `full-integration` job of each Full
+   integration run each appear exactly once, completed with the conclusion
+   `success`, in this run, at the candidate commit. A failed, cancelled,
+   skipped, unfinished, missing, or repeated job fails the gate.
+3. **Artifacts.** The list of artifacts is complete. Each of the six
+   artifacts `full-integration-<core-smoke>-<runner image>` appears exactly
+   once, unexpired, from this run at the candidate commit. Any other
+   artifact whose name starts with `full-integration-` fails the gate.
+4. **Reports.** The download holds exactly those six directories. Each has
+   `full-integration.json`, `sibling.json`, and `remote.json`; the Linux and
+   Windows directories also have `core-smoke/report.json`, and the macOS
+   directories must have no Core smoke evidence. Every report must follow
+   its documented format according to the independent oracles
+   `report_violations()`, `smoke_report_violations()`, and
+   `full_report_violations()` of `tests/support.py`, which share no code
+   with the scripts that write the reports, as
+   [Workspace testing](testing.md#integration-test-ownership) explains.
+   Each provenance and Core smoke report must also pass the checks that
+   [full integration](integration.md#scenario-outcomes) applies to a passed
+   run with the pins of the candidate, and record the candidate as its
+   workspace revision. The aggregated report and the smoke toolchain must
+   record the platform of their runner image (`Linux` `x86_64`, `Windows`
+   `AMD64`, or `Darwin` `arm64`), and the aggregated report the smoke
+   scenario of its run, or `null` on macOS.
+5. **Snapshots.** For each run, the three aggregated reports must give the
+   [release snapshot](integration.md#release-snapshot) of the candidate
+   checkout, with every rule of that section: the checkout is clean and at
+   the candidate, the pins are valid, and every report says passed for
+   exactly that commit and those pins. The snapshots are written to
+   `build/release/snapshot-remote.json` and
+   `build/release/snapshot-sibling.json` in the candidate checkout. One
+   snapshot per run keeps one report per platform in each, as the snapshot
+   requires.
+
+| Exit status | Meaning |
+| --- | --- |
+| `0` | The candidate passed and both snapshots were written. |
+| `1` | A check failed, or a snapshot cannot be written. No snapshot is written when a check fails. |
+| `2` | Usage error, such as a `--revision` that is not a full commit SHA. |
+
+To reproduce the gate for a finished run, save the same three API records
+with `gh api`, as the `Save the run, its jobs, and its artifacts from the
+GitHub API` step does, download the artifacts with
+`gh run download <run ID> --pattern 'full-integration-*' --dir <artifacts directory>`,
+and run the script from a clean checkout of the candidate. Check a
+downloaded snapshot with `python scripts/release_snapshot.py verify`, giving
+the three `full-integration.json` reports of its run as `--evidence`.
+
+- **Credentials.** Every job has only `contents: read`. The gate also has
+  `actions: read`, and only the step that saves the API records receives
+  the read-only `GITHUB_TOKEN`. No job uses an environment, a secret, OIDC,
+  or a write permission. Publication credentials belong only to the later
+  publication job and its protected `release` environment, never to the
+  candidate, Full integration, or gate jobs.
+- **Fresh evidence.** Each release run produces its own Full integration
+  evidence. Reports of another run, of a manual Full integration run, or of
+  another commit are never accepted. A change merged to `main` makes its
+  new tip a new candidate that needs its own release run.
+- **Re-runs.** **Re-run failed jobs** keeps the dispatch commit. The jobs
+  are read with `filter=latest`, so a job that passed in an earlier
+  attempt and was carried over still counts, while the re-run job counts
+  with its new result. If a re-run leaves two artifacts of the same name,
+  or `release-snapshots` already exists, the gate fails; dispatch a new
+  run instead.
+- **Coverage.** The gate keeps the limits of full integration. macOS gets
+  checkout provenance only, and `github.com/OpenTLV/.github` is checkout
+  provenance only on every platform. Core gets runtime coverage only from
+  the Core smoke on Linux and Windows.
+
 ## Check names
 
-The job names `quality`, `tests`, `workflow-analyzers`, and
-`full-integration` are the check names that GitHub reports. Keep them
-stable: renaming a job changes the check name and breaks any ruleset that
-requires it. The matrix job names change with the
+The job names `quality`, `tests`, `workflow-analyzers`,
+`full-integration`, `candidate`, and `release-gate` are the check names that
+GitHub reports. Keep them stable: renaming a job changes the check name and
+breaks any ruleset that requires it. `scripts/release_gate.py` also expects
+the names of the Release and Full integration jobs, and a test checks them
+against both workflow files. The matrix job names change with the
 matrix, so a ruleset requires the aggregate `tests` check, never a single
 combination. CodeQL reports its own checks outside these workflows; see
 [CodeQL code scanning](governance.md#codeql-code-scanning).
@@ -277,7 +402,8 @@ combination. CodeQL reports its own checks outside these workflows; see
 The `main` ruleset requires `quality`, `tests`, and `workflow-analyzers`
 from the GitHub Actions app, a branch that is up to date with `main`, and
 CodeQL code scanning results. The push run of `tests` records the result for
-the merged commit. The on-demand `full-integration` check is optional.
+the merged commit. The on-demand `full-integration`, `candidate`, and `release-gate` checks
+are optional.
 See [required checks](governance.md#required-checks). Before
 renaming a required job, change the ruleset in the same pull request, or the
 pull request cannot merge.
@@ -313,20 +439,25 @@ A failing check fails its job, and a failing job fails the workflow run:
   describes. The Full integration step and the report upload run after a
   failed sibling checkout only to keep the evidence; the failed step still
   fails the job. The aggregate `full-integration` job fails like `tests`.
+- The `release-gate` job also runs with `if: always()` and fails unless
+  `candidate` and both Full integration runs succeeded.
+  `scripts/release_gate.py` exits with a non-zero status when any check of
+  the [release gate](#release-gate) fails, and the snapshot upload fails
+  the job if there is no snapshot.
 
 ## Security controls
 
 | Control | Setting |
 | --- | --- |
-| Token permissions | `contents: read` at the workflow level; no job requests more, and no job uses OIDC or secrets. Only the online zizmor step receives the read-only `GITHUB_TOKEN`, as `GH_TOKEN`, and it runs only for pushes to `main`. A workflow that calls Full integration cannot give it more |
+| Token permissions | `contents: read` at the workflow level, and no job uses OIDC, secrets, or an environment. Only `release-gate` requests more, `actions: read`, to read the jobs and artifacts of its run. The read-only `GITHUB_TOKEN` reaches only the online zizmor step, which runs only for pushes to `main`, and the step of `release-gate` that saves the API records, each as `GH_TOKEN`. A workflow that calls Full integration cannot give it more |
 | Checkout credentials | `persist-credentials: false`, so later steps cannot use the token |
-| Checked-out commit | `ref: ${{ github.sha }}`, the exact commit that triggered the run |
+| Checked-out commit | `ref: ${{ github.sha }}`, the exact commit that triggered the run, in every job. No job checks out a commit from an input or a job output: `release-gate` first requires the commit that `candidate` captured to be that commit |
 | Action pins | Every action pinned to a full commit SHA, with the release tag in a comment; see [action pins](#action-pins) |
-| Untrusted input | No pull request title, body, branch name, or other event value is expanded into a shell command. Matrix values and the `core-smoke` input reach `run` scripts through environment variables, and an unknown `core-smoke` value fails the job |
-| Triggers | `pull_request` runs contributor code without secrets or write access; `pull_request_target` and `workflow_run` are not used. Full integration runs only on `workflow_dispatch` and `workflow_call` |
-| Timeouts | Ten minutes per `quality` and `workflow-analyzers` job, 15 minutes per matrix combination, five minutes for the aggregate `tests` and `full-integration` jobs, and 60 minutes per Full integration platform |
-| Concurrency | A new push to a pull request cancels the older PR, Tests, and Workflow analyzers runs. Runs for pushes to `main` are never cancelled, so every commit merged to `main` is checked |
-| Runners and caches | GitHub-hosted ephemeral runners, no dependency cache, and no artifacts shared between jobs. Full integration uploads its reports as artifacts for people to download; no job downloads them |
+| Untrusted input | No pull request title, body, branch name, or other event value is expanded into a shell command. Matrix values and the `core-smoke` and `candidate-sha` inputs reach `run` scripts through environment variables. An unknown `core-smoke` value fails the job, and a `candidate-sha` that is not the dispatch commit fails the release run |
+| Triggers | `pull_request` runs contributor code without secrets or write access; `pull_request_target` and `workflow_run` are not used. Full integration runs only on `workflow_dispatch` and `workflow_call`, and Release only on `workflow_dispatch` on `main` |
+| Timeouts | Ten minutes per `quality` and `workflow-analyzers` job, 15 minutes per matrix combination, five minutes for the aggregate `tests` and `full-integration` jobs and for `candidate`, 60 minutes per Full integration platform, and ten minutes for `release-gate` |
+| Concurrency | A new push to a pull request cancels the older PR, Tests, and Workflow analyzers runs. Runs for pushes to `main` are never cancelled, so every commit merged to `main` is checked. Full integration and Release runs are never cancelled by another run |
+| Runners and caches | GitHub-hosted ephemeral runners, no dependency cache, and no artifacts shared between jobs. Full integration uploads its reports as artifacts. Only `release-gate` downloads them, and only the artifacts of its own run |
 | Managed repositories | Only Full integration fetches them, over HTTPS without credentials, at the pinned commits. Nothing from the community repository runs, and only the Core smoke builds and runs Core, as [coverage](integration.md#coverage) describes |
 | Analysis | Every workflow passes actionlint and zizmor; see [workflow analyzers](#workflow-analyzers) |
 
@@ -340,10 +471,12 @@ token with write access to a job that runs pull request code.
 | `actions/checkout` | v7.0.1 | `3d3c42e5aac5ba805825da76410c181273ba90b1` |
 | `actions/setup-python` | v7.1.0 | `6d4fd22b20465ccc0f7354476588e8df7c9ca0e0` |
 | `actions/upload-artifact` | v7.0.2 | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` |
+| `actions/download-artifact` | v8.0.2 | `9000827ccba6bdab643e8b6fd33ac0654aef8333` |
 
 On 2026-12-03, `git ls-remote` showed that each release tag of
 `actions/checkout` and `actions/setup-python` points to the listed commit,
-and on 2026-12-08 that the tag of `actions/upload-artifact` does.
+on 2026-12-08 that the tag of `actions/upload-artifact` does, and on
+2026-12-09 that the tag of `actions/download-artifact` does.
 Dependabot proposes action updates as described in
 [Dependabot updates](tooling.md#dependabot-updates). To update an action, by
 hand or in a Dependabot pull request, review its release notes, verify that
@@ -379,7 +512,11 @@ run is not a CI result. Report it as local validation in the pull request.
   as Clang, x86, shared libraries, and macOS builds, are left to Core's own
   CI. Its runs are not recorded automatically; see
   [platforms and validation](integration.md#platforms-and-validation).
-- Release workflows are outside the scope of these workflows.
+- The Release workflow validates a candidate and writes its snapshots but
+  publishes nothing yet. Signed tags and GitHub Releases are left to a
+  later publication job.
+- actionlint does not accept the `$/` self-repository syntax yet, so the
+  Release workflow keeps one [suppression](#suppressions).
 
 [actionlint]: https://github.com/rhysd/actionlint
 [actionlint release]: https://github.com/rhysd/actionlint/releases/tag/v1.7.12

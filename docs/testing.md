@@ -269,9 +269,25 @@ snapshot is written out in the test instead of built by the code:
 | Verification | A generated snapshot verifies. A tampered pin, workspace revision, digest, coverage, or key, other evidence, a moved candidate, and an unreadable, malformed, other-version, or non-canonical snapshot fail, and the candidate checkout does not change. | `test_snapshot.py` |
 | End to end | `generate` writes the default snapshot under the ignored `build/` directory, again with the same bytes, and `verify` accepts it. A wrong revision and `--output integration.toml` or `--output README.md` write nothing and leave the checkout unchanged, an unwritable output and a tampered snapshot exit with `1`, and usage errors with `2`. | `test_release_snapshot.py` runs `scripts/release_snapshot.py` against a fixture candidate. |
 
-The Full integration workflow itself is not run by the suite. The
-[workflow analyzers](ci.md#workflow-analyzers) check it, and its hosted
-runs are its validation.
+The [release gate](ci.md#release-gate) of [#97] has two test modules. Its
+fixture evidence is the six artifacts of a release run, written out from
+the documented report formats, and the GitHub API records of the run, its
+jobs, and its artifacts as GitHub writes them. The gate checks every report
+with the same independent oracles of `tests/support.py`, so the oracles
+guard released evidence as well as the tests:
+
+| Area | Required coverage | Tests |
+| --- | --- | --- |
+| Run identity | The release run of the candidate is accepted. Another run ID, also as text, another workflow file, event, branch, commit, repository, and a missing head repository are each rejected. | `test_release_gate.py` |
+| Jobs | Passed jobs of both runs on every platform are accepted while the gate itself is still running. A failed, cancelled, skipped, unfinished, missing, or repeated job, a job at another commit or of another run, an incomplete list, and a malformed list are rejected. | `test_release_gate.py` |
+| Artifacts | The six artifacts of the run are accepted, and artifacts with other names are not judged. A missing, expired, or repeated artifact, one of another run or commit, an artifact named like a manual Full integration run, and an incomplete list are rejected. | `test_release_gate.py` |
+| Reports | Complete evidence gives one snapshot per run, each equal to the snapshot of its three reports, and changes neither the candidate nor the evidence. A candidate at another revision, unreadable or ambiguous API records, reports of another revision, stale pins, missing and unexpected artifact directories, missing, malformed, or undocumented reports, failed scenario and smoke reports, reports of another platform or smoke scenario, smoke evidence on macOS, and a snapshot output that would change the checkout give no snapshot. | `test_release_gate.py` |
+| Workflows | The platforms, job names, and artifact names that the gate expects are those of the Full integration and Release workflow files. | `test_release_gate.py` |
+| End to end | A passing gate writes both snapshots under the ignored `build/` directory, and `scripts/release_snapshot.py verify` accepts each with the reports of its run. A failed job, another candidate, and an unwritable output exit with `1` and write nothing, and usage errors exit with `2`. | `test_release_gate.py` in `tests/` runs `scripts/release_gate.py` against a fixture candidate. |
+
+The Full integration and Release workflows themselves are not run by the
+suite. The [workflow analyzers](ci.md#workflow-analyzers) check them, and
+their hosted runs are their validation.
 
 ### Limits of the offline tests
 
@@ -365,10 +381,13 @@ run reports two.
 ### Local runs
 
 Each run used `python scripts/run_tests.py --python <version>`, offline,
-from a checkout that contains this document. The suite has 590 tests.
+from a checkout that contains this document. The suite has 619 tests.
 
 | Date | Platform | Python | Git | Result |
 | --- | --- | --- | --- | --- |
+| 2026-12-09 | Windows 10 22H2 (10.0.19045), x86-64, NTFS | CPython 3.11.9 | 2.56.1.windows.1 | 614 passed, 5 skipped as expected |
+| 2026-12-09 | Windows 10 22H2 (10.0.19045), x86-64, NTFS | CPython 3.14.10 | 2.56.1.windows.1 | 614 passed, 5 skipped as expected |
+| 2026-12-09 | Ubuntu 26.04.1 LTS on WSL 2, x86-64, tmpfs temporary directory | CPython 3.14.4 | 2.53.0 | 617 passed, 2 skipped as expected |
 | 2026-12-09 | Windows 10 22H2 (10.0.19045), x86-64, NTFS | CPython 3.11.9 | 2.56.1.windows.1 | 585 passed, 5 skipped as expected |
 | 2026-12-09 | Windows 10 22H2 (10.0.19045), x86-64, NTFS | CPython 3.14.10 | 2.56.1.windows.1 | 585 passed, 5 skipped as expected |
 | 2026-12-09 | Ubuntu 26.04.1 LTS on WSL 2, x86-64, tmpfs temporary directory | CPython 3.14.4 | 2.53.0 | 588 passed, 2 skipped as expected |
@@ -390,8 +409,9 @@ from a checkout that contains this document. The suite has 590 tests.
 
 The Windows runs had no symbolic link privilege, so the symbolic link
 tests ran only on Linux. On Linux the checkout was on the Windows drive and
-the test fixtures in the Linux temporary directory `/tmp`, a tmpfs. The
-last two rows of 2026-12-09 record the earlier suite of 554 tests, the
+the test fixtures in the Linux temporary directory `/tmp`, a tmpfs. Of the
+rows of 2026-12-09, the fourth to sixth record the earlier suite of 590
+tests and the last two the suite of 554 tests, the
 row of 2026-12-08 records the earlier suite of 564 tests, the rows of
 2026-12-07 the suite of 479 tests, the rows of 2026-12-04 the suite of
 377 tests, and the rows of 2026-12-03 the suite of 215 tests; CPython 3.11
@@ -441,3 +461,4 @@ Python version that the matrix does not cover.
 [#9]: https://github.com/OpenTLV/opentlv-workspace/issues/9
 [#10]: https://github.com/OpenTLV/opentlv-workspace/issues/10
 [#96]: https://github.com/OpenTLV/opentlv-workspace/issues/96
+[#97]: https://github.com/OpenTLV/opentlv-workspace/issues/97

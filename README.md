@@ -25,7 +25,10 @@ manually started [Full integration workflow](docs/ci.md#full-integration)
 runs it on hosted Linux, Windows, and macOS runners.
 `scripts/release_snapshot.py` writes and verifies the release snapshot
 that binds a release candidate commit to its pins and to passed Full
-integration reports of that commit.
+integration reports of that commit. The [release gate](docs/ci.md#release-gate)
+of the Release workflow runs Full integration of a dispatched candidate on
+`main` and, with `scripts/release_gate.py`, accepts it only with complete
+evidence of exactly that commit.
 
 The managed repositories are cloned next to this checkout, and
 `opentlv.code-workspace` opens them together in VS Code. To set up the

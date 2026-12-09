@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Full integration artifacts are now named `full-integration-<core-smoke>-<runner image>`, so one workflow run can call Full integration for both Core smoke scenarios. (#97)
 - Corrected stale statements in the contributor documentation, such as the test count, the pinned actions, and the test fixture layout, and replaced repeated setup instructions with links to the development guide. (#90)
 - `ScenarioResult` and `SmokeResult` now share the `RunResult` base class, whose `evidence` property returns only accepted reports, and `python -m tests.test_support` now runs every report format test. (#88)
 - Recorded the first hosted Full integration runs: the Core smoke passed with GCC 13 on Ubuntu 24.04 and MSVC v143 on Windows Server 2022, and a run with missing reports failed the `full-integration` check. The CI guide now states that macOS gets checkout provenance only. (#75)
@@ -31,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added the `Release` workflow. Its read-only `release-gate` check accepts a candidate on `main` only with passed Full integration evidence of exactly that commit on every platform, and writes one release snapshot per run. (#97)
 - Added `scripts/release_snapshot.py`, which writes and verifies a deterministic release snapshot that binds a Workspace candidate commit to its reviewed pins and to passed Full integration reports of that commit. Tampered pins, another revision, and malformed or ambiguous evidence are rejected. (#96)
 - Added the manually started `Full integration` workflow, which runs full integration of the reviewed pins on Linux, Windows, and macOS, with the Core smoke on Linux and Windows, uploads every report also after a failure, and fails the `full-integration` check unless every platform passes. `scripts/checkout_pinned_siblings.py` creates the sibling checkouts at the pinned revisions, so a maintainer can reproduce a run from a fresh clone. (#75)
 - `scripts/run_full_integration.py` now writes `full-integration.json`, an aggregated report with the workspace revision, the outcome, exit status, and duration of each run, the pinned and actual revision and coverage of each repository, and every problem. `--core-smoke` also runs the Core smoke and gives Core runtime coverage only when it passes; an unavailable or untrustworthy smoke fails the run. (#74)
