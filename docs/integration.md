@@ -1215,7 +1215,7 @@ python scripts/release_snapshot.py verify build/release/snapshot.json --revision
 | `verify SNAPSHOT` | Check that `SNAPSHOT` is exactly the snapshot that `generate` writes for the candidate and the same evidence. |
 | `--evidence PATH` | An aggregated report, `full-integration.json`. Required at least once; repeat it for each report. The order does not matter. |
 | `--revision SHA` | The full 40-digit commit SHA that the candidate checkout must be at. Optional; without it, the commit at `HEAD` is the candidate. |
-| `--output PATH` | Only with `generate`: where to write the snapshot. The default is `build/release/snapshot.json` in the candidate checkout, which Git ignores. An existing file is replaced. |
+| `--output PATH` | Only with `generate`: where to write the snapshot. The default is `build/release/snapshot.json` in the candidate checkout, which Git ignores. It must be outside the candidate checkout or at a path in it that Git ignores, and it must not be an `--evidence` file. An existing file is replaced. |
 | `--git PATH` | The Git executable. The default is found on the absolute `PATH` directories. |
 | `--root PATH` | The candidate checkout. The default is the checkout of the script. |
 
@@ -1225,7 +1225,9 @@ error for each, and writes the snapshot only if it finds none:
 1. The candidate checkout must be the root of a Git work tree with a
    commit, no hidden changes, and a clean work tree, as for the
    [workspace revision](#workspace-revision), and at `--revision` if it is
-   given.
+   given. The output must not change it or the evidence, as
+   [what generating a snapshot changes](#what-generating-a-snapshot-changes)
+   describes.
 2. The inventory and the manifest of the candidate must be valid, as
    [validation](#validation) describes.
 3. At least one report must be given. Each one is read once, and the
@@ -1414,10 +1416,16 @@ reviewed is established by the [pin review](#reviewing-and-changing-pins).
 `generate` and `verify` only read the candidate checkout and the reports;
 they change no checkout and run nothing from a managed repository.
 `generate` writes only the snapshot, to a new file next to the output path
-that then replaces it, so the path never holds a partial snapshot. Keep the
-output in a directory that Git ignores, such as the default under
-`build/`, or outside the candidate checkout: a snapshot that Git sees as an
-untracked file makes the next `verify` fail the clean work tree check.
+that then replaces it, so the path never holds a partial snapshot.
+
+The output must therefore be outside the candidate checkout, or at a path
+in it that Git ignores, such as the default under `build/`. `generate`
+asks Git with `git check-ignore` after resolving links and `..`, and
+refuses any other path in the checkout: a tracked file such as
+`integration.toml`, also one in an ignored directory, a new file that Git
+would see as untracked, the Git directory, and the checkout itself. It
+also refuses an output that is one of the `--evidence` files. In each case
+it writes nothing and exits with status `1`.
 
 ### Snapshot versioning
 

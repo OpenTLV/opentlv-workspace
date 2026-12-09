@@ -25,8 +25,9 @@ only if it says passed for exactly the candidate revision and pins.
 The snapshot is deterministic. It contains no time stamp, path, duration,
 or host name, so the same candidate commit and the same evidence files
 give the same bytes, wherever the checkout is and in whatever order the
-evidence is given. Nothing is written into the candidate checkout, and no
-checkout is changed.
+evidence is given. No checkout is changed: the snapshot is never written
+over the evidence or into the candidate checkout, except at a path that
+Git ignores.
 """
 
 from __future__ import annotations
@@ -54,7 +55,7 @@ from opentlv_workspace.full_integration import (
 from opentlv_workspace.full_report import SCHEMA as FULL_SCHEMA
 from opentlv_workspace.full_report import SCHEMA_VERSION as FULL_SCHEMA_VERSION
 from opentlv_workspace.full_report import SMOKE_RUN, Scope
-from opentlv_workspace.git import GitError, discover_git
+from opentlv_workspace.git import GitError, discover_git, query_git
 from opentlv_workspace.inventory import HOST_IDENTITY
 from opentlv_workspace.provenance import RunStatus, inspect_workspace, render_report
 from opentlv_workspace.remotes import Transport
@@ -69,6 +70,7 @@ SNAPSHOT_PATH = Path("build") / "release" / "snapshot.json"
 # Sources of diagnostics.
 PINS_SOURCE = "pins"
 EVIDENCE_SOURCE = "evidence"
+OUTPUT_SOURCE = "output"
 GIT_SOURCE = "git"
 
 # The keys of an aggregated report, in their documented order.
@@ -123,6 +125,7 @@ def generate_snapshot(
     evidence: Sequence[Path],
     *,
     revision: str | None = None,
+    output: Path | None = None,
     git: Path | None = None,
     search_path: str | None = None,
 ) -> SnapshotResult:
@@ -133,9 +136,11 @@ def generate_snapshot(
     given. Its inventory and manifest must be valid. Each path of
     ``evidence`` must be a passed aggregated Full integration report of
     exactly that revision and those pins, and no two may come from the
-    same file or platform. Every problem is collected; the snapshot is
-    returned only if there is none. ``git`` and ``search_path`` locate Git
-    as in :func:`opentlv_workspace.git.discover_git`. Nothing is changed.
+    same file or platform. ``output``, where the caller will write the
+    snapshot, must pass :func:`output_problem`. Every problem is collected;
+    the snapshot is returned only if there is none. ``git`` and
+    ``search_path`` locate Git as in
+    :func:`opentlv_workspace.git.discover_git`. Nothing is changed.
     """
     host = root.resolve()
     diagnostics: list[Diagnostic] = []
@@ -150,6 +155,10 @@ def generate_snapshot(
             diagnostics.append(Diagnostic(HOST_SOURCE, str(host), workspace.problem))
         else:
             head = workspace.revision
+        if output is not None:
+            problem = output_problem(host, output, found.executable, evidence)
+            if problem is not None:
+                diagnostics.append(Diagnostic(OUTPUT_SOURCE, str(output), problem))
     candidate = head
     if head is not None and revision is not None and head != revision:
         diagnostics.append(
@@ -247,6 +256,41 @@ def verify_snapshot(
             "indentation, UTF-8, and LF line endings; regenerate it"
         ]
     return result, tuple(Diagnostic(source, None, item) for item in problems)
+
+
+def output_problem(
+    host: Path, output: Path, git: Path, evidence: Sequence[Path]
+) -> str | None:
+    """Describe why the snapshot must not be written to ``output``, or ``None``.
+
+    Writing it must change neither the candidate checkout ``host`` nor the
+    evidence. ``output`` is compared after links are resolved, and it may be
+    inside ``host`` only at a path that Git ignores: a tracked file, a file
+    that Git would see as untracked, and the Git directory are never
+    ignored. ``git`` is the Git executable, and only reads.
+    """
+    target = output.resolve()
+    for path in evidence:
+        if path.resolve() == target:
+            return f"is the evidence {path}; write the snapshot to another file"
+    try:
+        relative = target.relative_to(host)
+    except ValueError:
+        return None
+    if relative.parts:
+        try:
+            result = query_git(
+                git, host, "check-ignore", "--quiet", "--", relative.as_posix()
+            )
+        except GitError as error:
+            return f"cannot be checked with Git: {error}"
+        if result.returncode == 0:
+            return None
+    return (
+        "is in the candidate checkout at a path that Git does not ignore, so "
+        "writing the snapshot would change the checkout; write it under an "
+        "ignored directory such as build/, or outside the checkout"
+    )
 
 
 def read_evidence(path: Path) -> tuple[EvidenceFile | None, str | None]:

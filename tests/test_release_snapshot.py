@@ -119,6 +119,29 @@ class ReleaseSnapshotScriptTest(unittest.TestCase):
         self.assertIn("No snapshot was written: 1 problem(s) found.", result.stderr)
         self.assertFalse(output.parent.exists())
 
+    def test_output_in_the_checkout_that_git_does_not_ignore_fails(self) -> None:
+        before = snapshot(self.host)
+        for name in ("integration.toml", "README.md"):
+            with self.subTest(name):
+                result = run(
+                    "generate",
+                    "--evidence",
+                    str(self.evidence),
+                    "--output",
+                    name,
+                    "--root",
+                    str(self.host),
+                    cwd=self.host,
+                )
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(
+                    f"error: output: {self.host / name}: is in the candidate "
+                    "checkout at a path that Git does not ignore",
+                    result.stderr,
+                )
+                self.assertIn("No snapshot was written", result.stderr)
+                self.assertEqual(snapshot(self.host), before)
+
     def test_unwritable_snapshot_fails(self) -> None:
         output = self.base / "out"
         output.mkdir()

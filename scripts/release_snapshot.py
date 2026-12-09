@@ -15,7 +15,9 @@ docs/integration.md:
 
 Both commands only read the candidate checkout and the evidence. generate
 writes only the snapshot, by default build/release/snapshot.json in the
-host checkout, and writes nothing if a check fails.
+host checkout, and writes nothing if a check fails. It refuses an output
+in the candidate checkout that Git does not ignore, such as a tracked
+file, and an output that is one of the evidence files.
 
 Exit status: 0 if the snapshot was written or verified, 1 if a check
 failed or the snapshot cannot be read or written, and 2 for a usage error.
@@ -110,7 +112,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.output is not None
             else args.root.resolve() / SNAPSHOT_PATH
         ).absolute()
-        result = generate_snapshot(args.root, args.evidence, **options)
+        result = generate_snapshot(args.root, args.evidence, output=output, **options)
         _print_result(args.root, result)
         for diagnostic in result.diagnostics:
             print(f"error: {diagnostic}", file=sys.stderr)

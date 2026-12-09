@@ -620,6 +620,46 @@ class GenerateSnapshotTest(CandidateTest):
         problems = self.diagnostics(self.linux, search_path="")
         self.assertTrue(problems[0].startswith("git: "), problems)
 
+    def test_ignored_or_outside_output_is_accepted(self) -> None:
+        for output in (
+            self.host / "build" / "release" / "snapshot.json",
+            self.base / "release" / "snapshot.json",
+        ):
+            with self.subTest(output=output):
+                self.generate(self.linux, output=output)
+
+    def test_output_that_would_change_checkout_or_evidence_fails(self) -> None:
+        # A file that Git tracks although it is in the ignored directory.
+        (self.host / "build").mkdir()
+        write_text(self.host / "build" / "tracked.json", "{}\n")
+        run_git("add", "--force", "build/tracked.json", cwd=self.host)
+        self.revision = commit_all(self.host, "Track a file in build")
+        self.linux = self.write_evidence("linux.json")
+        checkout = (
+            "is in the candidate checkout at a path that Git does not ignore, "
+            "so writing the snapshot would change the checkout; write it under "
+            "an ignored directory such as build/, or outside the checkout"
+        )
+        cases = {
+            "tracked manifest": (self.host / "integration.toml", checkout),
+            "untracked file": (self.host / "README.md", checkout),
+            "tracked file in build": (self.host / "build" / "tracked.json", checkout),
+            "Git directory": (self.host / ".git" / "snapshot.json", checkout),
+            "the checkout": (self.host, checkout),
+            "through a parent": (
+                self.host / "build" / ".." / "integration.toml",
+                checkout,
+            ),
+            "evidence": (
+                self.linux,
+                f"is the evidence {self.linux}; write the snapshot to another file",
+            ),
+        }
+        for name, (output, message) in cases.items():
+            with self.subTest(name):
+                problems = self.diagnostics(self.linux, output=output)
+                self.assertEqual(problems, [f"output: {output}: {message}"])
+
 
 class VerifySnapshotTest(CandidateTest):
     def setUp(self) -> None:
