@@ -17,7 +17,7 @@ pull request.
 | `scripts/` | Workspace scripts, run directly with `python scripts/<name>.py` from any working directory. Scripts use only the Python standard library. |
 | `scripts/opentlv_workspace/` | Shared modules imported by the scripts. The directory is a plain package, not an installed distribution. |
 | `tests/` | Workspace-owned automated tests. They mirror the module structure under `scripts/` and cover workspace scripts only. |
-| `tests/fixtures/` | Offline test data, such as inventories and Git repositories created in temporary directories. Tests need no network access. |
+| `tests/fixtures/` | Static test data, if a test ever needs a file that it cannot generate. The suite currently creates all of its data, including Git repositories, in temporary directories and needs no network access. See [test layout](testing.md#test-layout). |
 | `docs/` | Contributor and maintainer documentation for the workspace. |
 | `.github/` | Repository-local GitHub configuration, such as CI workflows. Without local community files, the organization defaults apply. See the [governance record](governance.md). |
 | `LICENSES/` | License texts named by their SPDX identifiers, such as `MIT.txt`. See [licensing metadata](licensing.md). |
@@ -89,7 +89,7 @@ the same minimum version, and either minimum can be raised independently.
 | Contract | Applies to | Minimum | Third-party packages |
 | --- | --- | --- | --- |
 | Runtime | Running anything under `scripts/` | CPython 3.11 | None |
-| Contributor | Running tests and quality tools | CPython 3.11 | Pinned contributor tools, installed only into a virtual environment |
+| Contributor | Running the workspace tests and quality tools | CPython 3.11 | Pinned contributor tools for the quality checks, installed only into a virtual environment. The tests use only the standard library |
 
 Supported versions are every CPython feature release from the minimum up to
 the newest stable release. Pre-release versions and other Python
@@ -135,47 +135,24 @@ matrix. Record the change in the changelog.
 
 ## Clean checkout setup
 
-Install [Git](https://git-scm.com/) and a supported CPython release, then
-clone the repository and check the interpreter:
-
-```sh
-git clone https://github.com/OpenTLV/opentlv-workspace.git
-cd opentlv-workspace
-python --version
-```
-
-On Windows, the `python` command can be an alias that opens the Microsoft
-Store instead of running an installed interpreter. Use the `py` command
-described in [Using Python on Windows].
+A clean checkout needs [Git](https://git-scm.com/) and a supported CPython
+release. The [development guide](development.md#set-up-a-clean-checkout)
+gives the commands to clone the repository, check the interpreter, and
+create the contributor environment on each platform.
 
 ### Runtime dependencies
 
 Running workspace scripts needs only Git and a supported Python. Run them
 with the system interpreter. Nothing is installed from PyPI, and no
-virtual environment is required.
+virtual environment is required. The workspace tests have the same
+requirements.
 
 ### Contributor dependencies
 
-Tests and quality checks use pinned tools that are installed into a local
-virtual environment, never into the system interpreter:
-
-```sh
-python -m venv .venv
-```
-
-On Debian and Ubuntu, `venv` needs the distribution's `python3-venv`
-package, or the package for the specific version, such as `python3.11-venv`.
-
-Activate the environment with `source .venv/bin/activate` on Linux and
-macOS, or `.venv\Scripts\activate` on Windows. Then install the pinned
-tools and run the checks as described in [contributor tooling](tooling.md):
-
-```sh
-python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.txt
-pre-commit run --all-files
-```
+The quality checks use pinned tools that are installed into a local
+virtual environment in `.venv/`, never into the system interpreter.
+[Contributor tooling](tooling.md) lists the tools and how their pins are
+updated.
 
 Contributor tools must not become runtime dependencies, and neither set may
 install dependencies of a managed repository.
-
-[Using Python on Windows]: https://docs.python.org/3/using/windows.html

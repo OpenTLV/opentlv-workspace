@@ -31,7 +31,8 @@ workspace, run `python scripts/bootstrap.py` from this checkout; the
 changes, and how to recover from a reported problem. The
 [repository layout and Python support](docs/layout.md) document defines
 where workspace files belong, who owns the inventory and each checkout,
-which Python versions are supported, and how to set up a clean checkout.
+which Python versions are supported, and which dependencies the scripts and
+contributor tools may use.
 
 ## Development
 

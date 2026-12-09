@@ -132,8 +132,8 @@ checkouts, and the contributor's home directory.
   `@unittest.skipIf(SYSTEM_GIT is None, "Git is not installed")`.
 - **Repositories and remotes.** `make_checkout()` creates a checkout with
   one commit on `main`, made by a fixed fixture identity with commit
-  signing disabled. `make_remote()` creates a bare repository to clone from. Pass
-  `remotes=` to `isolate_git()` to serve SSH remotes of the form
+  signing disabled. `make_remote()` creates a bare repository to clone
+  from. Pass `remotes=` to `isolate_git()` to serve SSH remotes of the form
   `git@<host>:<owner>/<name>.git` from those bare repositories. HTTPS and
   Git protocol remotes are always refused, so no test contacts a server.
 - **Pinned workspaces.** `make_pinned_workspace()` creates a remote for
@@ -353,10 +353,12 @@ run reports two.
 ### Local runs
 
 Each run used `python scripts/run_tests.py --python <version>`, offline,
-from a checkout that contains this document. The suite has 564 tests.
+from a checkout that contains this document. The suite has 554 tests.
 
 | Date | Platform | Python | Git | Result |
 | --- | --- | --- | --- | --- |
+| 2026-12-09 | Windows 10 22H2 (10.0.19045), x86-64, NTFS | CPython 3.14.10 | 2.56.1.windows.1 | 549 passed, 5 skipped as expected |
+| 2026-12-09 | Ubuntu 26.04.1 LTS on WSL 2, x86-64, tmpfs temporary directory | CPython 3.14.4 | 2.53.0 | 552 passed, 2 skipped as expected |
 | 2026-12-08 | Windows 10 22H2 (10.0.19045), x86-64, NTFS | CPython 3.11.9 | 2.56.1.windows.1 | 559 passed, 5 skipped as expected |
 | 2026-12-07 | Windows 10 22H2 (10.0.19045), x86-64, NTFS | CPython 3.15.2 | 2.56.1.windows.1 | 474 passed, 5 skipped as expected |
 | 2026-12-07 | Windows 10 22H2 (10.0.19045), x86-64, NTFS | CPython 3.11.9 | 2.56.1.windows.1 | 474 passed, 5 skipped as expected |
@@ -374,10 +376,10 @@ from a checkout that contains this document. The suite has 564 tests.
 The Windows runs had no symbolic link privilege, so the symbolic link
 tests ran only on Linux. On Linux the checkout was on the Windows drive and
 the test fixtures in the Linux temporary directory `/tmp`, a tmpfs. The
-rows of 2026-12-07 record the earlier suite of 479 tests, the rows of
-2026-12-04 the suite of 377 tests, and the rows of 2026-12-03 the suite
-of 215 tests; CPython 3.11 was
-no longer installed on the Linux system on 2026-12-04.
+row of 2026-12-08 records the earlier suite of 564 tests, the rows of
+2026-12-07 the suite of 479 tests, the rows of 2026-12-04 the suite of
+377 tests, and the rows of 2026-12-03 the suite of 215 tests; CPython 3.11
+was no longer installed on the Linux system on 2026-12-04.
 
 ### Hosted matrix
 

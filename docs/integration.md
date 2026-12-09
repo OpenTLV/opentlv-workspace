@@ -693,8 +693,8 @@ recorded in the [aggregated report](#aggregated-report).
 Full integration writes `full-integration.json` into its output directory
 after every run, also when the run fails. Only a usage error, or an
 aggregated report of an earlier run that cannot be removed, stops it before
-anything runs. It combines the evidence of the run in one JSON object, encoded in
-UTF-8 with LF line endings, with the keys in this order:
+anything runs. It combines the evidence of the run in one JSON object,
+encoded in UTF-8 with LF line endings, with the keys in this order:
 
 | Key | Value |
 | --- | --- |
@@ -915,8 +915,8 @@ python scripts/run_full_integration.py --core-smoke remote
 
 The hosted workflow runs the last three commands in a checkout of the
 workspace revision. Leave out `git switch` to check the current `main`,
-and leave out `--core-smoke remote` for checkout provenance only. The Core smoke needs the
-[prerequisites](#prerequisites) of the smoke; pass `--cmake` if CMake is
+and leave out `--core-smoke remote` for checkout provenance only. The Core
+smoke needs the [prerequisites](#prerequisites) of the smoke; pass `--cmake` if CMake is
 not on `PATH`. The reports are written to `build/integration/full` in the
 host checkout. A local run is not a CI result: report it as local
 validation, with the platform and toolchain that its reports record.

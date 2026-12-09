@@ -28,15 +28,16 @@ wheels. Do not edit `requirements-dev.txt` by hand.
 
 The lock contains only wheels and has no platform-specific entries. It
 records the hashes of every published wheel, so a platform is supported when
-each locked package has a compatible wheel for it. Contributor tools are never runtime dependencies: workspace scripts
-must not import them, and nothing in either set installs dependencies of a
-managed repository.
+each locked package has a compatible wheel for it. Contributor tools are
+never runtime dependencies: workspace scripts must not import them, and
+nothing in either set installs dependencies of a managed repository. See
+[contributor dependencies](layout.md#contributor-dependencies).
 
 ## Installing the tools
 
 Create and activate a virtual environment as described in
-[contributor dependencies](layout.md#contributor-dependencies), then install
-the lock with hash checking:
+[set up a clean checkout](development.md#set-up-a-clean-checkout), then
+install the lock with hash checking:
 
 ```sh
 python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.txt
