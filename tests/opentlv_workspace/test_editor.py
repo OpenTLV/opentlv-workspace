@@ -33,8 +33,12 @@ def problems(data: object, repositories=REPOSITORIES) -> list[str]:
 
 
 class RepositoryFilesTest(unittest.TestCase):
-    def test_host_first_then_inventory_order(self) -> None:
-        self.assertEqual(expected_folders(REPOSITORIES), [HOST, GITHUB, OPENTLV])
+    def test_all_roots_sort_by_display_name_ignoring_case(self) -> None:
+        extra = Repository("github.com", "OpenTLV", "example", "Tools")
+        self.assertEqual(
+            expected_folders([REPOSITORIES[0], extra, REPOSITORIES[1]]),
+            [GITHUB, OPENTLV, HOST, {"name": "Tools", "path": "../Tools"}],
+        )
 
     def test_repository_workspace_matches_repository_inventory(self) -> None:
         repositories = read_inventory(REPOSITORY_ROOT / INVENTORY_FILE).repositories
@@ -58,7 +62,7 @@ class FileTest(unittest.TestCase):
         return [str(diagnostic) for diagnostic in diagnostics]
 
     def test_valid_file(self) -> None:
-        text = json.dumps({"folders": [HOST, GITHUB, OPENTLV]})
+        text = json.dumps({"folders": [GITHUB, OPENTLV, HOST]})
         self.assertEqual(self.check(text), [])
 
     def test_missing_file(self) -> None:
@@ -158,12 +162,12 @@ class RootDriftTest(unittest.TestCase):
         self.assertEqual(
             problems({"folders": []}),
             [
-                PREFIX + "folders: missing the host root "
-                "{'name': 'opentlv-workspace', 'path': '.'}",
                 PREFIX + "folders: missing the managed root "
                 "{'name': '.github', 'path': '../.github'}",
                 PREFIX + "folders: missing the managed root "
                 "{'name': 'opentlv', 'path': '../opentlv'}",
+                PREFIX + "folders: missing the host root "
+                "{'name': 'opentlv-workspace', 'path': '.'}",
             ],
         )
 
@@ -225,9 +229,9 @@ class RootDriftTest(unittest.TestCase):
     def test_wrong_name(self) -> None:
         folder = {"name": "OpenTLV", "path": "../opentlv"}
         self.assertEqual(
-            problems({"folders": [HOST, GITHUB, folder]}),
+            problems({"folders": [GITHUB, folder, HOST]}),
             [
-                PREFIX + "folders: root 3 (../opentlv): has the name 'OpenTLV'; "
+                PREFIX + "folders: root 2 (../opentlv): has the name 'OpenTLV'; "
                 "expected 'opentlv'"
             ],
         )
@@ -235,9 +239,9 @@ class RootDriftTest(unittest.TestCase):
     def test_host_name_is_fixed(self) -> None:
         host = {"name": "my-checkout", "path": "."}
         self.assertEqual(
-            problems({"folders": [host, GITHUB, OPENTLV]}),
+            problems({"folders": [GITHUB, OPENTLV, host]}),
             [
-                PREFIX + "folders: root 1 (.): has the name 'my-checkout'; "
+                PREFIX + "folders: root 3 (.): has the name 'my-checkout'; "
                 "expected 'opentlv-workspace'"
             ],
         )
@@ -253,11 +257,10 @@ class RootDriftTest(unittest.TestCase):
 
     def test_order(self) -> None:
         self.assertEqual(
-            problems({"folders": [HOST, OPENTLV, GITHUB]}),
+            problems({"folders": [HOST, GITHUB, OPENTLV]}),
             [
-                PREFIX + "folders: roots are out of order; list the host root "
-                "first, then the managed roots in inventory order: "
-                "., ../.github, ../opentlv"
+                PREFIX + "folders: roots are out of order; sort all roots by name, "
+                "ignoring case: ../.github, ../opentlv, ."
             ],
         )
 

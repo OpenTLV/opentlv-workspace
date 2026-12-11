@@ -13,6 +13,7 @@ are defined in the "Coverage" section of docs/integration.md:
   it: no script, workflow, hook, or build file.
 - The Core repository, ``github.com/OpenTLV/opentlv``, has the Core smoke
   of :mod:`opentlv_workspace.core_smoke` as its runtime contract.
+- Corpus, Probe, and TestLab receive checkout verification only.
 
 Every managed repository must be classified here. A repository that is
 not has no known contract, and full integration fails instead of guessing
@@ -46,6 +47,9 @@ class RuntimeContract(StrEnum):
 RUNTIME_CONTRACTS: dict[str, RuntimeContract] = {
     COMMUNITY_IDENTITY: RuntimeContract.NONE,
     CORE_IDENTITY: RuntimeContract.CORE_SMOKE,
+    "github.com/OpenTLV/opentlv-corpus": RuntimeContract.NONE,
+    "github.com/OpenTLV/opentlv-probe": RuntimeContract.NONE,
+    "github.com/OpenTLV/opentlv-testlab": RuntimeContract.NONE,
 }
 
 

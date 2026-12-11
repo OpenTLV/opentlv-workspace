@@ -31,7 +31,7 @@ def expected_folders(repositories: Sequence[Repository]) -> list[Folder]:
         folders.append(
             {"name": repository.directory, "path": f"../{repository.directory}"}
         )
-    return folders
+    return sorted(folders, key=lambda folder: folder["name"].casefold())
 
 
 def check_editor_workspace(
@@ -164,8 +164,8 @@ def _compare_roots(
     if same_roots and actual_paths != expected_paths:
         report(
             "folders",
-            "roots are out of order; list the host root first, then the managed "
-            f"roots in inventory order: {', '.join(expected_paths)}",
+            "roots are out of order; sort all roots by name, ignoring case: "
+            f"{', '.join(expected_paths)}",
         )
 
 

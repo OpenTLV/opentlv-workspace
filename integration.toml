@@ -20,3 +20,21 @@ host = "github.com"
 owner = "OpenTLV"
 name = "opentlv"
 revision = "e5e559376b1063980c60f03342d9ed1d21a201b9"
+
+[[repositories]]
+host = "github.com"
+owner = "OpenTLV"
+name = "opentlv-corpus"
+revision = "6118435f3b5352816152ac000bdae7132c13aee7"
+
+[[repositories]]
+host = "github.com"
+owner = "OpenTLV"
+name = "opentlv-probe"
+revision = "95961789a79ac94c48a77c48299ffbae462e303b"
+
+[[repositories]]
+host = "github.com"
+owner = "OpenTLV"
+name = "opentlv-testlab"
+revision = "074e69ab2dcb4286083dcc6da11c902ecb5d1407"

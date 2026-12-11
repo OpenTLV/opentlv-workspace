@@ -19,3 +19,21 @@ host = "github.com"
 owner = "OpenTLV"
 name = "opentlv"
 directory = "opentlv"
+
+[[repositories]]
+host = "github.com"
+owner = "OpenTLV"
+name = "opentlv-corpus"
+directory = "opentlv-corpus"
+
+[[repositories]]
+host = "github.com"
+owner = "OpenTLV"
+name = "opentlv-probe"
+directory = "opentlv-probe"
+
+[[repositories]]
+host = "github.com"
+owner = "OpenTLV"
+name = "opentlv-testlab"
+directory = "opentlv-testlab"

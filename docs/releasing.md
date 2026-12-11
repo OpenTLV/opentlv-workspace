@@ -48,7 +48,7 @@ the maintainer's signature and attestation results.
    section, headed `## [<version>] - YYYY-MM-DD`. Leave `Unreleased`
    empty and update the version links. For promotion, preserve
    the RC section and add a dated stable section above it describing the
-   promotion and changes since the RC. Review the diff, the two full pins
+   promotion and changes since the RC. Review the diff, every full pin
    in `integration.toml`, and the release-tools pin. Merge through the
    repository's [review process](governance.md#merging-to-main).
 3. Use Bash in a clean Workspace checkout with Git, Python, curl and an
@@ -109,9 +109,10 @@ The read-only candidate, Full integration and gate jobs use the dispatch
 SHA throughout. Both Full runs check remote and sibling checkouts. Ubuntu
 24.04 and Windows 2022 additionally build, install and run the Core smoke
 in the selected scenario (remote in one run, sibling in the other). macOS
-15 checks both checkouts only. Coverage for `OpenTLV/.github` is checkout
-provenance on all three platforms. Each snapshot binds the Workspace SHA
-and both pins to the SHA-256 digests of its three platform reports.
+15 verifies checkout provenance in both scenarios. All components other
+than Core receive checkout provenance on all three platforms. Each snapshot
+binds the Workspace SHA and every managed pin to the SHA-256 digests of
+its three platform reports.
 Only `attest` can write attestations, and only `publish` receives the
 environment credentials to sign the tag and publish the Release.
 [Release gate and job definitions](ci.md#release-gate)

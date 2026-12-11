@@ -6,8 +6,8 @@ SPDX-License-Identifier: MIT
 # Integration manifest
 
 [`integration.toml`](../integration.toml) at the repository root pins each
-managed repository to a reviewed commit. Pinned integration builds and
-tests exactly these commits, so two runs from the same workspace revision
+managed repository to a reviewed commit. Pinned integration verifies
+these commits, so two runs from the same workspace revision
 use the same component sources. This document defines the file format, the
 rules that validation enforces, how the workspace revision is recorded,
 which checkouts integration uses, the provenance report that records them,
@@ -628,25 +628,16 @@ the runtime contract of each managed repository:
 | --- | --- | --- |
 | `github.com/OpenTLV/.github` | None | Checkout provenance only, in every run. |
 | `github.com/OpenTLV/opentlv` | The [Core smoke](#core-smoke) | Checkout provenance, and runtime coverage only from a Core smoke whose outcome in the same run is `passed`. |
+| `github.com/OpenTLV/opentlv-corpus` | None | Checkout provenance only. |
+| `github.com/OpenTLV/opentlv-probe` | None | Checkout provenance only. |
+| `github.com/OpenTLV/opentlv-testlab` | None | Checkout provenance only. |
 
-The community repository, `github.com/OpenTLV/.github`, holds the shared
-community files and workflows of the organization. It contributes verified
-checkout provenance and nothing else:
-
-- Both scenarios verify its checkout like any other, with every
-  [checkout verification](#checkout-verification) check: an `origin` of
-  the canonical repository, `HEAD` at the pinned commit, no hidden
-  changes, and a clean work tree. Its entry in each provenance report
-  records the actual repository and revision and the outcome of each
-  check.
-- A failed check fails its scenario, and so full integration, as for Core.
-  There is no exception for the community repository.
-- Nothing from it runs: no script, workflow, build file, or hook.
-  Verification runs only read-only Git commands that start no hook and no
-  file system monitor, the remote scenario points `core.hooksPath` at a
-  directory that is never created, and the Core smoke selects only the
-  Core checkout. The workflows of the community repository run only in
-  its own CI.
+Both scenarios apply every [checkout verification](#checkout-verification)
+check to each repository. Each report records the origin identity, revision,
+and check outcomes. A failed check fails its scenario and Full integration.
+Verification uses read-only Git commands with hooks and file system monitors
+disabled. The Core smoke selects only Core. The community repository, Corpus,
+Probe, and TestLab contribute checkout evidence on every platform.
 
 Each pinned repository gets one coverage class:
 
@@ -668,6 +659,9 @@ smoke:
 Coverage: checkout provenance only; nothing from a checkout was run
   .github (github.com/OpenTLV/.github): checkout-only: verified in sibling and remote; no runtime contract, so nothing from it is ever run
   opentlv (github.com/OpenTLV/opentlv): checkout-only: verified in sibling and remote; no runtime coverage, because the Core smoke was not requested
+  opentlv-corpus (github.com/OpenTLV/opentlv-corpus): checkout-only: verified in sibling and remote; no runtime contract, so nothing from it is ever run
+  opentlv-probe (github.com/OpenTLV/opentlv-probe): checkout-only: verified in sibling and remote; no runtime contract, so nothing from it is ever run
+  opentlv-testlab (github.com/OpenTLV/opentlv-testlab): checkout-only: verified in sibling and remote; no runtime contract, so nothing from it is ever run
 ```
 
 With `--core-smoke remote` and a passed smoke, Core is shown as
@@ -964,9 +958,7 @@ shows that this source builds, installs, and works for a consumer.
 The smoke is not a test suite. It never runs the unit, integration, ABI,
 fuzz, or benchmark targets of Core, which Core runs in its own CI, and it
 adds no test of its own beyond comparing the documented example output.
-The community repository, `github.com/OpenTLV/.github`, has no runtime
-contract, so the smoke never runs anything from it; see
-[coverage](#coverage).
+See [coverage](#coverage) for the checkout evidence each repository provides.
 
 ### Supported commands
 
@@ -1297,8 +1289,8 @@ two-space indentation, with the keys in this order:
 | `runs` | The outcome of each run of the report, by name: `sibling`, `remote`, and `core-smoke`. |
 | `coverage` | The coverage class of each pinned repository, by inventory directory, in inventory order. |
 
-A snapshot of the candidate with reports from Linux and macOS, with
-illustrative digests:
+This example shows a candidate whose manifest pins two repositories.
+The Linux and macOS report digests are illustrative.
 
 ```json
 {

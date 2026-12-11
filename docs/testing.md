@@ -255,7 +255,7 @@ two test modules. They fetch the pins from the fixture remotes:
 | --- | --- | --- |
 | Checkouts | Each pinned commit is checked out detached at its sibling path with the canonical `origin`, and the sibling scenario accepts the result. A failed checkout is kept and does not stop the next repository. The host checkout and the remotes do not change. | `test_pinned_siblings.py` |
 | Existing paths | An existing checkout, file, or directory, or a path that cannot be inspected, is reported, every such path is named, no Git command runs, and nothing changes. | `test_pinned_siblings.py` |
-| End to end | Prepared siblings let `scripts/run_full_integration.py` pass on a fresh host checkout, as in the hosted workflow. An existing sibling, checkouts that fail because the HTTPS transport is refused and are kept, and an invalid manifest exit with `1`, and a usage error with `2`. | `test_checkout_pinned_siblings.py` runs both scripts against the pinned fixtures. |
+| End to end | A fixture remote for every entry in the repository inventory supplies a pinned sibling and an isolated remote checkout. Full integration verifies both, and the release snapshot records each pin and its checkout coverage. An existing sibling, a refused HTTPS fetch, and an invalid manifest exit with `1`, and a usage error with `2`. | `test_checkout_pinned_siblings.py` runs the checkout, Full integration, and snapshot commands. |
 
 The [release snapshot](integration.md#release-snapshot) of [#96] has two
 test modules. Their aggregated reports are written out from the documented
