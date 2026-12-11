@@ -413,6 +413,32 @@ class WorkflowConsistencyTest(unittest.TestCase):
                 rf"    with:\n      core-smoke: {scenario.value}\n",
             )
 
+    def test_release_notes_use_the_same_pin_before_ci_and_publication(self) -> None:
+        candidate, publish = self.read("release.yml").split("\n  publish:\n")
+        notes_step = (
+            r"release_notes\.py \\\n"
+            r'\s+--changelog CHANGELOG\.md --version "\$VERSION"'
+        )
+        tools_pin = r"repository: OpenTLV/\.github\n\s+ref: ([0-9a-f]{40})\n"
+        pins = []
+        for job in (candidate.split("\n  full-remote:\n")[0], publish):
+            self.assertRegex(job, notes_step)
+            matches = re.findall(tools_pin, job)
+            self.assertEqual(len(matches), 1)
+            pins.extend(matches)
+        self.assertEqual(pins[0], pins[1])
+
+    def test_publisher_requires_the_gate_and_uses_the_captured_sha(self) -> None:
+        validation, publish = self.read("release.yml").split("\n  publish:\n")
+        self.assertIn("needs: [candidate, release-gate]", publish)
+        self.assertIn("needs.release-gate.result == 'success'", publish)
+        self.assertIn("environment: release", publish)
+        self.assertNotIn("secrets.", validation)
+        self.assertIn('test "$CANDIDATE_SHA" = "$GITHUB_SHA"', publish)
+        self.assertIn('test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"', publish)
+        self.assertIn("CANDIDATE_SHA: ${{ needs.candidate.outputs.sha }}", publish)
+        self.assertIn('--sha "$CANDIDATE_SHA"', publish)
+
 
 @unittest.skipIf(SYSTEM_GIT is None, "Git is not installed")
 class CheckReleaseGateTest(unittest.TestCase):

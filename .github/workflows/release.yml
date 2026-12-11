@@ -2,12 +2,13 @@
 # SPDX-License-Identifier: MIT
 
 # Release workflow. A maintainer dispatches it on protected main with the
-# reviewed candidate commit. The candidate job captures that commit once.
+# reviewed candidate commit and changelog version. The candidate job
+# captures that commit once and validates its release notes.
 # Full integration then runs twice at that commit, with the Core smoke in
 # the remote and in the sibling scenario. The read-only `release-gate` job
 # checks the run, its jobs, its artifacts, and every report, and uploads
-# one release snapshot per Full integration run. Publication is not part of
-# this workflow yet, and no job here has a secret or a write permission.
+# one release snapshot per Full integration run. Only after the gate passes
+# can the protected publication job sign the tag and publish the release.
 # See docs/ci.md.
 name: Release
 
@@ -20,11 +21,15 @@ on:
           at the tip of main when the workflow is dispatched
         required: true
         type: string
+      version:
+        description: Full SemVer version from CHANGELOG.md (without v)
+        required: true
+        type: string
 
 permissions:
   contents: read
 
-# Every run is kept: a run is never cancelled by another one.
+# Keep validation runs independent. The publish job serializes publication.
 concurrency:
   group: release-${{ github.run_id }}
   cancel-in-progress: false
@@ -65,6 +70,28 @@ jobs:
             exit 1
           fi
           echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+      - name: Check out the reviewed candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check out the organization release tools
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: OpenTLV/.github
+          ref: c46a3e394f1537e3b0ce28b75b1a599c8e0a8ff6
+          path: release-tools
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: '3.11'
+      - name: Validate release notes from the candidate
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python -B release-tools/scripts/release_notes.py \
+            --changelog CHANGELOG.md --version "$VERSION" --output "$RUNNER_TEMP/release-notes.md"
 
   # Both calls run at the dispatch commit, which is the captured candidate.
   # GitHub reads a local reusable workflow from the commit of this run, and
@@ -146,3 +173,76 @@ jobs:
           name: release-snapshots
           path: build/release/
           if-no-files-found: error
+
+  publish:
+    needs: [candidate, release-gate]
+    if: >-
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      needs.candidate.result == 'success' && needs.release-gate.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    environment: release
+    concurrency:
+      group: release-publication
+      cancel-in-progress: false
+    steps:
+      - name: Check out the tested commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check out the organization release tools
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: OpenTLV/.github
+          ref: c46a3e394f1537e3b0ce28b75b1a599c8e0a8ff6
+          path: release-tools
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: '3.11'
+      # Rebuild the notes from the same commit and tool pin for every retry.
+      - name: Extract release notes from the tested commit
+        env:
+          CANDIDATE_SHA: ${{ needs.candidate.outputs.sha }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          test "$CANDIDATE_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          python -B release-tools/scripts/release_notes.py \
+            --changelog CHANGELOG.md --version "$VERSION" --output "$RUNNER_TEMP/release-notes.md"
+      - name: Create the repository release App token
+        id: publisher
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          # GitHub can require this if workflow files on main changed after dispatch.
+          permission-workflows: write
+      - name: Sign the tag and publish the release
+        env:
+          APP_SLUG: ${{ steps.publisher.outputs.app-slug }}
+          CANDIDATE_SHA: ${{ needs.candidate.outputs.sha }}
+          GH_TOKEN: ${{ steps.publisher.outputs.token }}
+          RELEASE_SIGNING_FINGERPRINT: ${{ vars.RELEASE_SIGNING_FINGERPRINT }}
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          GNUPGHOME=$(mktemp -d "$RUNNER_TEMP/release-gpg.XXXXXX")
+          export GNUPGHOME
+          trap 'gpgconf --kill gpg-agent; rm -rf -- "$GNUPGHOME"' EXIT
+          printf '%s\n' "$RELEASE_SIGNING_KEY" | gpg --batch --import
+          unset RELEASE_SIGNING_KEY
+          bot_id=$(gh api "users/${APP_SLUG}%5Bbot%5D" --jq .id)
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "${bot_id}+${APP_SLUG}[bot]@users.noreply.github.com"
+          gh auth setup-git
+          PYTHONPATH="$GITHUB_WORKSPACE/release-tools" python -B -P -m scripts.publish_release \
+            --version "$VERSION" --sha "$CANDIDATE_SHA" --display-name "OpenTLV Workspace" \
+            --fingerprint "$RELEASE_SIGNING_FINGERPRINT" --notes "$RUNNER_TEMP/release-notes.md"
