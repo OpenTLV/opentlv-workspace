@@ -10,6 +10,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Documented how to prepare, publish, verify and retry a Workspace release, rehearse with the published v0.1.0 evidence, and close the milestone. (#100)
+
 ## [0.1.0] - 2026-12-11
 
 ### Changed
@@ -77,3 +83,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added repository-wide editor settings, LF line-ending normalization with binary file handling, and ignore rules for local environments, caches, and reports. (#13)
 - Documented the repository layout, the Python 3.11 minimum for workspace scripts and contributor tooling, and clean checkout setup that separates runtime from contributor dependencies. (#12)
 - Documented how to contribute, report vulnerabilities privately, and merge changes under the repository's governance settings. (#1)
+
+[Unreleased]: https://github.com/OpenTLV/opentlv-workspace/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/OpenTLV/opentlv-workspace/compare/v0.1.0-rc.1...v0.1.0
+[0.1.0-rc.1]: https://github.com/OpenTLV/opentlv-workspace/releases/tag/v0.1.0-rc.1
