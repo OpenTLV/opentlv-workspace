@@ -10,7 +10,7 @@ release tag. The two snapshot JSON files and six Full integration report
 sets are retained as Actions artifacts in the publishing run, subject to
 the artifact expiration dates. Download and retain that evidence before it
 expires. Attestations cover the two snapshot JSON files. The snapshot
-contents bind the candidate commit and both managed pins to the aggregated
+contents bind the candidate commit and all its managed pins to the aggregated
 Full integration reports by SHA-256. [Release snapshot format](integration.md#release-snapshot)
 
 Run the commands in the same Bash session from a clean Workspace checkout

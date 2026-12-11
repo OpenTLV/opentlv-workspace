@@ -277,13 +277,14 @@ version it does not support instead of guessing.
 ## Editor workspace
 
 [`opentlv.code-workspace`](../opentlv.code-workspace) at the repository root
-is a multi-root VS Code workspace derived from the inventory. Its `folders`
-array contains exactly these roots, in this order:
+is a multi-root VS Code workspace derived from the inventory. Sort the entire
+`folders` array by its displayed `name` in ascending order, ignoring case.
+The host participates under the fixed name `opentlv-workspace` with path `.`.
+Each managed root uses its inventory `directory` as its name and
+`../<directory>` as its path.
 
-1. The host, with the name `opentlv-workspace` and the path `.`. The name
-   stays the same under any host directory name.
-2. One root per inventory entry, in [inventory order](#ordering), with the
-   entry's `directory` as the name and `../<directory>` as the path.
+The current display order is `.github`, `opentlv`, `opentlv-corpus`,
+`opentlv-probe`, `opentlv-testlab`, and `opentlv-workspace`.
 
 VS Code resolves relative paths against the directory that contains the
 workspace file, so the roots resolve wherever the host is checked out. The
@@ -303,9 +304,8 @@ change in an issue before editing the inventory. In the pull request:
 
 1. Add, change, or remove the entry in `repositories.toml`, keeping the
    [ordering](#ordering).
-2. Update the `folders` array of `opentlv.code-workspace` to match, with
-   the host first and one root per entry in inventory order, as described
-   in [editor workspace](#editor-workspace).
+2. Update the `folders` array of `opentlv.code-workspace` and sort all roots
+   by display name as described in [editor workspace](#editor-workspace).
 3. Add, change, or remove the pin in `integration.toml` to match. An added
    repository needs a reviewed first revision, chosen and described as in
    [reviewing and changing pins](integration.md#reviewing-and-changing-pins).

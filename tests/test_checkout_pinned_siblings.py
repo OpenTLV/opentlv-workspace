@@ -10,13 +10,13 @@ import os
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
 from tests.support import (
     REPOSITORY_ROOT,
     SYSTEM_GIT,
-    VALID_ENTRIES,
     full_report_violations,
     isolate_git,
     make_checkout,
@@ -51,7 +51,9 @@ class CheckoutPinnedSiblingsScriptTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.base = Path(tmp.name).resolve()
         isolate_git(self, self.base, remotes=self.base / "remotes")
-        self.workspace = make_pinned_workspace(self.base)
+        with (REPOSITORY_ROOT / "repositories.toml").open("rb") as inventory:
+            entries = tomllib.load(inventory)["repositories"]
+        self.workspace = make_pinned_workspace(self.base, entries=entries)
         self.host = self.workspace.host
         self.parent = self.workspace.parent
 
@@ -63,12 +65,13 @@ class CheckoutPinnedSiblingsScriptTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, "")
         self.assertIn(f"Sibling checkouts: {self.parent}", result.stdout)
-        self.assertEqual(result.stdout.count("status: checked out and verified"), 2)
+        count = len(self.workspace.entries)
+        self.assertEqual(result.stdout.count("status: checked out and verified"), count)
         self.assertIn(
-            "Checked out 2 pinned repositories next to the host checkout.",
+            f"Checked out {count} pinned repositories next to the host checkout.",
             result.stdout,
         )
-        for item in VALID_ENTRIES:
+        for item in self.workspace.entries:
             path = self.parent / item["directory"]
             self.assertEqual(
                 run_git("rev-parse", "HEAD", cwd=path).strip(),
@@ -94,8 +97,42 @@ class CheckoutPinnedSiblingsScriptTest(unittest.TestCase):
         self.assertEqual(full_report_violations(report), [])
         self.assertEqual(report["status"], "passed")
         self.assertEqual(
-            [item["verified_in"] for item in report["repositories"]],
-            [["sibling", "remote"], ["sibling", "remote"]],
+            [item["directory"] for item in report["repositories"]],
+            [item["directory"] for item in self.workspace.entries],
+        )
+        for item in report["repositories"]:
+            self.assertEqual(item["verified_in"], ["sibling", "remote"])
+            self.assertEqual(item["coverage"], "checkout-only")
+
+        release = self.base / "snapshot.json"
+        evidence = output / "full-integration.json"
+        generated = run(
+            REPOSITORY_ROOT / "scripts" / "release_snapshot.py",
+            "generate",
+            "--root",
+            str(self.host),
+            "--evidence",
+            str(evidence),
+            "--output",
+            str(release),
+            cwd=self.base,
+        )
+        self.assertEqual(generated.returncode, 0, generated.stderr)
+        data = json.loads(release.read_text(encoding="utf-8"))
+        self.assertEqual(
+            data["repositories"],
+            [
+                {
+                    "directory": entry["directory"],
+                    "repository": f"{entry['host']}/{entry['owner']}/{entry['name']}",
+                    "revision": self.workspace.revisions[entry["name"]],
+                }
+                for entry in self.workspace.entries
+            ],
+        )
+        self.assertEqual(
+            data["evidence"][0]["coverage"],
+            {entry["directory"]: "checkout-only" for entry in self.workspace.entries},
         )
 
     def test_existing_sibling_exits_one_and_changes_nothing(self) -> None:
@@ -119,9 +156,12 @@ class CheckoutPinnedSiblingsScriptTest(unittest.TestCase):
         result = self.checkout()
         self.assertEqual(result.returncode, 1)
         self.assertIn("git fetch failed", result.stderr)
-        self.assertIn("2 of 2 repositories could not be checked out", result.stderr)
+        count = len(self.workspace.entries)
+        self.assertIn(
+            f"{count} of {count} repositories could not be checked out", result.stderr
+        )
         self.assertIn("was kept for inspection", result.stderr)
-        for item in VALID_ENTRIES:
+        for item in self.workspace.entries:
             self.assertTrue((self.parent / item["directory"] / ".git").is_dir())
 
     def test_invalid_manifest_exits_one_and_creates_nothing(self) -> None:

@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import sys
 import unittest
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from unittest import mock
@@ -126,6 +126,7 @@ def workspace_text(entries: Iterable[Mapping[str, str]]) -> str:
     for item in entries:
         directory = item["directory"]
         folders.append({"name": directory, "path": f"../{directory}"})
+    folders.sort(key=lambda folder: folder["name"].casefold())
     return json.dumps({"folders": folders}, indent=2) + "\n"
 
 
@@ -402,7 +403,7 @@ def commit_all(path: Path, message: str) -> str:
 class PinnedWorkspace:
     """A committed host checkout whose manifest pins fixture remotes.
 
-    ``revisions`` maps each repository name of :data:`VALID_ENTRIES` to its
+    ``revisions`` maps each repository name in the inventory to its
     pinned commit, which the bare repository under ``remotes`` serves.
     ``sources`` maps the names to the checkouts that the remotes were
     cloned from.
@@ -412,6 +413,7 @@ class PinnedWorkspace:
     remotes: Path
     sources: dict[str, Path]
     revisions: dict[str, str]
+    entries: Sequence[Mapping[str, str]]
 
     @property
     def parent(self) -> Path:
@@ -425,14 +427,14 @@ class PinnedWorkspace:
         """
         write_text(
             self.host / "integration.toml",
-            _pinned_manifest({**self.revisions, **revisions}),
+            _pinned_manifest(self.entries, {**self.revisions, **revisions}),
         )
         commit_all(self.host, "Change the pins")
 
     def make_siblings(self) -> dict[str, Path]:
         """Clone every pinned repository next to the host over SSH."""
         paths = {}
-        for item in VALID_ENTRIES:
+        for item in self.entries:
             path = self.parent / item["directory"]
             run_git(
                 "clone",
@@ -446,9 +448,12 @@ class PinnedWorkspace:
 
 
 def make_pinned_workspace(
-    base: Path, *, name: str = "opentlv-workspace"
+    base: Path,
+    *,
+    name: str = "opentlv-workspace",
+    entries: Sequence[Mapping[str, str]] = VALID_ENTRIES,
 ) -> PinnedWorkspace:
-    """Create remotes for :data:`VALID_ENTRIES` and a host that pins them.
+    """Create remotes for the given inventory and a host that pins them.
 
     The remotes are created under ``<base>/remotes`` and the host checkout
     at ``<base>/parent/<name>``, as one commit that ignores ``build/``. Call
@@ -458,7 +463,7 @@ def make_pinned_workspace(
     remotes = base / "remotes"
     sources: dict[str, Path] = {}
     revisions: dict[str, str] = {}
-    for item in VALID_ENTRIES:
+    for item in entries:
         bare = make_remote(remotes, item["owner"], item["name"])
         # Like GitHub, serve any commit reachable from a branch, also to
         # clients that use protocol version 0.
@@ -466,22 +471,30 @@ def make_pinned_workspace(
         source = base / "sources" / item["owner"] / item["name"]
         sources[item["name"]] = source
         revisions[item["name"]] = run_git("rev-parse", "HEAD", cwd=source).strip()
-    host = make_host(base / "parent", name=name, manifest=_pinned_manifest(revisions))
+    host = make_host(
+        base / "parent",
+        name=name,
+        inventory=inventory_text(entries),
+        workspace=workspace_text(entries),
+        manifest=_pinned_manifest(entries, revisions),
+    )
     write_text(host / ".gitignore", "build/\n")
     run_git("init", "--quiet", "--initial-branch=main", cwd=host)
     commit_all(host, "Add fixture workspace")
-    return PinnedWorkspace(host, remotes, sources, revisions)
+    return PinnedWorkspace(host, remotes, sources, revisions, entries)
 
 
-def _pinned_manifest(revisions: Mapping[str, str]) -> str:
-    """Render a manifest that pins each of :data:`VALID_ENTRIES` by name."""
+def _pinned_manifest(
+    entries: Sequence[Mapping[str, str]], revisions: Mapping[str, str]
+) -> str:
+    """Render a manifest that pins each inventory entry by name."""
     return manifest_text(
         [
             {
                 **{key: item[key] for key in ("host", "owner", "name")},
                 "revision": revisions[item["name"]],
             }
-            for item in VALID_ENTRIES
+            for item in entries
         ]
     )
 

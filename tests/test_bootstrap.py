@@ -126,11 +126,22 @@ class BootstrapScriptTest(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Transport: https\n", result.stdout)
-        self.assertIn(
-            "    remote:   https://github.com/OpenTLV/opentlv.git\n", result.stdout
+        names = (
+            ".github",
+            "opentlv",
+            "opentlv-corpus",
+            "opentlv-probe",
+            "opentlv-testlab",
         )
-        self.assertIn(f"    checkout: {self.parent / 'opentlv'}\n", result.stdout)
-        self.assertNotIn(str(REPOSITORY_ROOT.parent), result.stdout)
+        lines = result.stdout.splitlines()
+        self.assertEqual(
+            [line for line in lines if line.startswith("    checkout:")],
+            [f"    checkout: {self.parent / name}" for name in names],
+        )
+        self.assertEqual(
+            [line for line in lines if line.startswith("    remote:")],
+            [f"    remote:   https://github.com/OpenTLV/{name}.git" for name in names],
+        )
         self.assertUnchanged(before)
 
     @unittest.skipIf(SYSTEM_GIT is None, "Git is not installed")

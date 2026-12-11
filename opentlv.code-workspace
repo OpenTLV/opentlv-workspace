@@ -1,16 +1,28 @@
 {
   "folders": [
     {
-      "name": "opentlv-workspace",
-      "path": "."
-    },
-    {
       "name": ".github",
       "path": "../.github"
     },
     {
       "name": "opentlv",
       "path": "../opentlv"
+    },
+    {
+      "name": "opentlv-corpus",
+      "path": "../opentlv-corpus"
+    },
+    {
+      "name": "opentlv-probe",
+      "path": "../opentlv-probe"
+    },
+    {
+      "name": "opentlv-testlab",
+      "path": "../opentlv-testlab"
+    },
+    {
+      "name": "opentlv-workspace",
+      "path": "."
     }
   ]
 }

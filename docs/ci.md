@@ -385,9 +385,9 @@ the three `full-integration.json` reports of its run as `--evidence`.
   or `release-snapshots` already exists, the gate fails; dispatch a new
   run instead.
 - **Coverage.** The gate keeps the limits of full integration. macOS gets
-  checkout provenance only, and `github.com/OpenTLV/.github` is checkout
-  provenance only on every platform. Core gets runtime coverage only from
-  the Core smoke on Linux and Windows.
+  checkout provenance only. On Linux and Windows the Core smoke adds
+  runtime coverage for Core. All other repositories receive checkout
+  provenance on every platform.
 
 ### Release publication
 
@@ -509,7 +509,7 @@ A failing check fails its job, and a failing job fails the workflow run:
 | Timeouts | Ten minutes per `quality` and `workflow-analyzers` job, 15 minutes per matrix combination, five minutes for the aggregate `tests` and `full-integration` jobs and for `candidate` and `attest`, 60 minutes per Full integration platform, and ten minutes each for `release-gate` and `publish` |
 | Concurrency | A new push to a pull request cancels the older PR, Tests, and Workflow analyzers runs. Pushes to `main`, Full integration, and release validation each keep their own runs. Release publication shares a single group across versions |
 | Runners and caches | GitHub-hosted ephemeral runners with no dependency cache. The gate downloads the Full integration report artifacts of its own run and `attest` downloads the snapshots uploaded by that gate |
-| Managed repositories | Full integration checks them out over HTTPS without credentials at the integration pins. It builds and runs Core only in the Core smoke and checks the community repository for [checkout provenance](integration.md#coverage). The Release workflow separately pins the shared tools it runs |
+| Managed repositories | Full integration verifies [checkout provenance](integration.md#coverage) for every pinned revision over HTTPS without credentials. Only the Core smoke builds and runs code. The Release workflow separately pins the shared tools it runs |
 | Analysis | Every workflow passes actionlint and zizmor; see [workflow analyzers](#workflow-analyzers) |
 
 Keep these controls when changing a workflow. Never expose secrets or a

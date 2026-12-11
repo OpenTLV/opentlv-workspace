@@ -14,7 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added Corpus, Probe, and TestLab as managed sibling checkouts and included their pinned revisions in Full integration reports and release snapshots. (#108)
 - Documented how to prepare, publish, verify and retry a Workspace release, rehearse with the published v0.1.0 evidence, and close the milestone. (#100)
+
+### Changed
+
+- Sorted all VS Code workspace folders by display name, ignoring case. (#108)
 
 ## [0.1.0] - 2026-12-11
 
