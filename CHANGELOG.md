@@ -32,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added signed Workspace tag and GitHub Release publication after the exact-commit release gate. The workflow uses the shared OpenTLV tools to validate the candidate's changelog version, prepare notes, verify the approved signer, and retry publication safely. (#98)
 - Added the `Release` workflow. Its read-only `release-gate` check accepts a candidate on `main` only with passed Full integration evidence of exactly that commit on every platform, and writes one release snapshot per run. (#97)
 - Added `scripts/release_snapshot.py`, which writes and verifies a deterministic release snapshot that binds a Workspace candidate commit to its reviewed pins and to passed Full integration reports of that commit. Tampered pins, another revision, and malformed or ambiguous evidence are rejected. (#96)
 - Added the manually started `Full integration` workflow, which runs full integration of the reviewed pins on Linux, Windows, and macOS, with the Core smoke on Linux and Windows, uploads every report also after a failure, and fails the `full-integration` check unless every platform passes. `scripts/checkout_pinned_siblings.py` creates the sibling checkouts at the pinned revisions, so a maintainer can reproduce a run from a fresh clone. (#75)
