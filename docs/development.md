@@ -202,6 +202,7 @@ work, so the file is usable with only the host checked out.
 | [Workspace testing](testing.md) | Running the tests, test layout, fixture conventions, coverage expectations, integration test ownership, platform assumptions, expected skips, and validated platforms |
 | [Contributor tooling](tooling.md) | Pinned tools, every pre-commit hook, CI commands, and how to update the pins |
 | [Continuous integration](ci.md) | The PR, Tests, Workflow analyzers, Full integration, and Release workflows, the release gate of `scripts/release_gate.py`, their check names, failure propagation, security controls, analyzer and action pins, and suppression rules |
+| [Release verification](release-verification.md) | Independent verification of the signed tag, GitHub Release metadata, Full integration artifacts, snapshot attestations, and public source ZIP |
 | [Licensing metadata](licensing.md) | SPDX file headers, `REUSE.toml`, and third-party material |
 | [Repository governance](governance.md) | Inherited community policies, merge rules, and verified GitHub settings |
 

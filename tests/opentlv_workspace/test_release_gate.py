@@ -32,6 +32,7 @@ from opentlv_workspace.release_gate import (
     required_artifacts,
     required_jobs,
     run_problems,
+    snapshot_name,
 )
 from opentlv_workspace.selection import Scenario
 from opentlv_workspace.snapshot import generate_snapshot
@@ -430,14 +431,35 @@ class WorkflowConsistencyTest(unittest.TestCase):
 
     def test_publisher_requires_the_gate_and_uses_the_captured_sha(self) -> None:
         validation, publish = self.read("release.yml").split("\n  publish:\n")
-        self.assertIn("needs: [candidate, release-gate]", publish)
+        self.assertIn("needs: [candidate, release-gate, attest]", publish)
         self.assertIn("needs.release-gate.result == 'success'", publish)
+        self.assertIn("needs.attest.result == 'success'", publish)
         self.assertIn("environment: release", publish)
         self.assertNotIn("secrets.", validation)
         self.assertIn('test "$CANDIDATE_SHA" = "$GITHUB_SHA"', publish)
         self.assertIn('test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"', publish)
         self.assertIn("CANDIDATE_SHA: ${{ needs.candidate.outputs.sha }}", publish)
         self.assertIn('--sha "$CANDIDATE_SHA"', publish)
+
+    def test_attestation_uses_the_gate_artifact_and_both_snapshots(self) -> None:
+        validation, rest = self.read("release.yml").split("\n  attest:\n")
+        attest, publish = rest.split("\n  publish:\n")
+        self.assertIn(
+            "snapshot-artifact-id: ${{ steps.snapshots.outputs.artifact-id }}",
+            validation,
+        )
+        self.assertIn("needs: release-gate", attest)
+        self.assertIn('[[ "$SNAPSHOT_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]', attest)
+        self.assertIn(
+            "artifact-ids: ${{ needs.release-gate.outputs.snapshot-artifact-id }}",
+            attest,
+        )
+        self.assertIn("digest-mismatch: error", attest)
+        for scenario in SMOKE_SCENARIOS:
+            self.assertIn(f"/release-snapshots/{snapshot_name(scenario)}\n", attest)
+        for permission in ("id-token: write", "attestations: write"):
+            self.assertIn(permission, attest)
+            self.assertNotIn(permission, validation + publish)
 
 
 @unittest.skipIf(SYSTEM_GIT is None, "Git is not installed")

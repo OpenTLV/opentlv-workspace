@@ -106,6 +106,8 @@ and Python version; see [continuous integration](ci.md#test-matrix).
 
 - Markdown line length (`MD013`) is disabled. Changelog entries are single
   physical lines, and tables contain long links.
+- Duplicate headings (`MD024`) are checked within each parent section.
+  Changelog versions can use the same Keep a Changelog category headings.
 - YAML files do not need a `---` document start marker, lines may have up to
   120 characters, and `on` is allowed as a mapping key for GitHub Actions
   workflows.

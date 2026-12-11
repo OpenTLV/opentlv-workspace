@@ -7,8 +7,8 @@
 # Full integration then runs twice at that commit, with the Core smoke in
 # the remote and in the sibling scenario. The read-only `release-gate` job
 # checks the run, its jobs, its artifacts, and every report, and uploads
-# one release snapshot per Full integration run. Only after the gate passes
-# can the protected publication job sign the tag and publish the release.
+# one release snapshot per Full integration run. A separate job attests
+# both snapshots before the protected job signs the tag and publishes.
 # See docs/ci.md.
 name: Release
 
@@ -118,6 +118,8 @@ jobs:
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    outputs:
+      snapshot-artifact-id: ${{ steps.snapshots.outputs.artifact-id }}
     permissions:
       contents: read
       # Read the jobs and artifacts of this run from the GitHub API.
@@ -168,17 +170,46 @@ jobs:
             --artifacts "$RUNNER_TEMP/release-run/artifacts.json" \
             --evidence "$RUNNER_TEMP/full-integration"
       - name: Upload the release snapshots
+        id: snapshots
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: release-snapshots
           path: build/release/
           if-no-files-found: error
 
+  attest:
+    needs: release-gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Require the snapshot artifact ID
+        env:
+          SNAPSHOT_ARTIFACT_ID: ${{ needs.release-gate.outputs.snapshot-artifact-id }}
+        run: '[[ "$SNAPSHOT_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]'
+      - name: Download the snapshots uploaded by the release gate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          artifact-ids: ${{ needs.release-gate.outputs.snapshot-artifact-id }}
+          path: ${{ runner.temp }}/release-snapshots
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Attest both release snapshots
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6  # v4.2.2
+        with:
+          subject-path: |
+            ${{ runner.temp }}/release-snapshots/snapshot-remote.json
+            ${{ runner.temp }}/release-snapshots/snapshot-sibling.json
+
   publish:
-    needs: [candidate, release-gate]
+    needs: [candidate, release-gate, attest]
     if: >-
       github.ref == 'refs/heads/main' && github.ref_protected &&
-      needs.candidate.result == 'success' && needs.release-gate.result == 'success'
+      needs.candidate.result == 'success' && needs.release-gate.result == 'success' &&
+      needs.attest.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
