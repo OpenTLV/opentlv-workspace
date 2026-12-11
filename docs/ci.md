@@ -21,7 +21,7 @@ the managed repositories and builds Core.
 | Tests | `.github/workflows/tests.yml` | Pull requests targeting `main`, pushes to `main`, manual dispatch | `tests` | Runs the inventory check and the offline workspace tests on Windows, Linux, and macOS with every supported CPython release, and fails on an unexpected skip |
 | Workflow analyzers | `.github/workflows/workflow-analyzers.yml` | Pull requests targeting `main`, pushes to `main`, manual dispatch | `workflow-analyzers` | Checks every workflow with actionlint, and every workflow and the Dependabot configuration with zizmor |
 | Full integration | `.github/workflows/full-integration.yml` | Manual dispatch, calls from another workflow of this repository | `full-integration` | Checks out the pinned commits, runs full integration of both checkout scenarios on Linux, Windows, and macOS, with the Core smoke on Linux and Windows and checkout provenance only on macOS, and uploads the reports |
-| Release | `.github/workflows/release.yml` | Manual dispatch on `main` | `candidate`, `release-gate`, `publish` | Validates the version and [Full integration evidence](#release-gate) for the reviewed commit, then publishes its signed tag and GitHub Release |
+| Release | `.github/workflows/release.yml` | Manual dispatch on `main` | `candidate`, `release-gate`, `attest`, `publish` | Validates the version and [Full integration evidence](#release-gate) for the reviewed commit, attests both release snapshots and publishes its signed tag and GitHub Release |
 
 The `quality` and `workflow-analyzers` jobs run on GitHub-hosted
 Ubuntu 24.04 x86-64 runners with CPython 3.11, the [supported minimum](layout.md#python-support).
@@ -278,8 +278,8 @@ A `macos-15` job can wait for a runner, as described in
 The `Release` workflow is the release workflow of the workspace. Its
 release gate accepts a candidate commit only with complete, passed Full
 integration evidence of exactly that commit, produced in the same run.
-Once the gate passes, the [publish job](#release-publication) can publish
-the signed tag and GitHub Release. A maintainer dispatches the workflow on
+Once the gate and snapshot attestation pass, the [publish job](#release-publication)
+can publish the signed tag and GitHub Release. A maintainer dispatches the workflow on
 `main` with the reviewed candidate SHA and changelog version, for example
 `0.1.0-rc.1`.
 
@@ -297,7 +297,8 @@ gh workflow run release.yml --ref main -f candidate-sha="$CANDIDATE_SHA" -f vers
 | `candidate` | Fails unless the run is a `workflow_dispatch` on protected `main`, `candidate-sha` is the dispatch commit, and the shared notes CLI accepts the version and changelog from that commit. It outputs the captured commit for later jobs. |
 | `full-remote`, `full-sibling` | Call [Full integration](#full-integration) at the dispatch commit with `core-smoke` set to `remote` and to `sibling`. Each run checks both checkout scenarios on all three platforms, so the six platform jobs and both aggregate jobs, such as `full-remote / full integration (ubuntu-24.04)` and `full-sibling / full-integration`, are reported as checks of the release run. |
 | `release-gate` | Runs with `if: always()`, so it fails instead of going missing when a job that it needs failed, was cancelled, or was skipped. It checks the evidence with `scripts/release_gate.py` and uploads the two release snapshots as the artifact `release-snapshots`. |
-| `publish` | Requires successful `candidate` and `release-gate` jobs on protected `main`. Re-extracts the release notes from the tested commit and invokes the shared publisher in the protected `release` environment. |
+| `attest` | Downloads the snapshot artifact by the ID returned by `release-gate`, verifies its ZIP digest, and records GitHub build provenance for both snapshot JSON files. |
+| `publish` | Requires successful `candidate`, `release-gate`, and `attest` jobs on protected `main`. Re-extracts the release notes from the tested commit and invokes the shared publisher in the protected `release` environment. |
 
 GitHub fixes the commit of a run when it is dispatched, also for its
 re-runs, so the called workflows check out the captured commit even when
@@ -370,7 +371,8 @@ the three `full-integration.json` reports of its run as `--evidence`.
 
 - **Credentials.** Candidate and Full integration jobs have `contents: read`.
   The gate also has `actions: read` and passes its read-only `GITHUB_TOKEN` to
-  the step that saves the API records. Only `publish` uses the `release`
+  the step that saves the API records. Only `attest` can request an OIDC
+  identity and write attestations. Only `publish` uses the `release`
   environment and its credentials.
 - **Fresh evidence.** Each release run produces its own Full integration
   evidence. Reports of another run, of a manual Full integration run, or of
@@ -395,6 +397,13 @@ against the candidate's root `CHANGELOG.md`. A missing, empty, or mismatched
 dated section fails validation. The publisher names the tag `v<version>`
 and the Release `OpenTLV Workspace <version>`. SemVer prereleases are
 published with GitHub's prerelease flag.
+
+GitHub supports artifact attestations for public repositories on current
+plans. Workspace stores provenance for both snapshots with GitHub and
+retains the snapshot files and Full integration reports as Actions
+artifacts of the publishing run. See [independent verification](release-verification.md)
+for download, checksum, public source archive, and attestation checks.
+[GitHub artifact attestation support]
 
 The shared publisher checks the signed annotated tag's embedded name,
 direct commit target, and OpenPGP signing fingerprint before it creates
@@ -426,8 +435,8 @@ for `OpenTLV/opentlv-workspace` in GitHub, following the [organization release p
   list. The creation ruleset restricts `v*` creation to the release App,
   with that App as its sole bypass. Verify the effective rules and bypass
   actors, including any inherited rules.
-- The Actions allowlist permits the pinned `actions/create-github-app-token`
-  version if the organization restricts allowed actions.
+- If the organization restricts allowed actions, the allowlist permits the
+  pinned `actions/attest` and `actions/create-github-app-token` versions.
 
 ## Check names
 
@@ -491,15 +500,15 @@ A failing check fails its job, and a failing job fails the workflow run:
 
 | Control | Setting |
 | --- | --- |
-| Token permissions | `contents: read` at the workflow level. Only `release-gate` also requests `actions: read` for the jobs and artifacts of its run. The `GITHUB_TOKEN` stays read-only even in `publish`, which uses a separate, repository-scoped App token and signing key from the `release` environment |
+| Token permissions | `contents: read` at the workflow level. The gate adds `actions: read` to read its run evidence. Only `attest` grants `id-token: write` and `attestations: write`. The `GITHUB_TOKEN` stays read-only in `publish`, which uses a separate, repository-scoped App token and signing key from the `release` environment |
 | Checkout credentials | `persist-credentials: false`, so later steps cannot use the token |
 | Checked-out commit | Workspace checkouts use `ref: ${{ github.sha }}`, the exact commit of the run. The gate and publisher require the captured candidate to match that commit. The release tools use a separate full-SHA checkout |
 | Action pins | Every action pinned to a full commit SHA, with the release tag in a comment; see [action pins](#action-pins) |
 | Untrusted input | Matrix values and the `core-smoke`, `candidate-sha`, and `version` inputs reach `run` scripts through environment variables and are validated before use |
 | Triggers | `pull_request` runs contributor code without secrets or write access; `pull_request_target` and `workflow_run` are not used. Full integration runs only on `workflow_dispatch` and `workflow_call`, and Release only on `workflow_dispatch` on `main` |
-| Timeouts | Ten minutes per `quality` and `workflow-analyzers` job, 15 minutes per matrix combination, five minutes for the aggregate `tests` and `full-integration` jobs and for `candidate`, 60 minutes per Full integration platform, and ten minutes each for `release-gate` and `publish` |
+| Timeouts | Ten minutes per `quality` and `workflow-analyzers` job, 15 minutes per matrix combination, five minutes for the aggregate `tests` and `full-integration` jobs and for `candidate` and `attest`, 60 minutes per Full integration platform, and ten minutes each for `release-gate` and `publish` |
 | Concurrency | A new push to a pull request cancels the older PR, Tests, and Workflow analyzers runs. Pushes to `main`, Full integration, and release validation each keep their own runs. Release publication shares a single group across versions |
-| Runners and caches | GitHub-hosted ephemeral runners with no dependency cache. Full integration uploads its reports as artifacts. Only `release-gate` downloads them, and only the artifacts of its own run |
+| Runners and caches | GitHub-hosted ephemeral runners with no dependency cache. The gate downloads the Full integration report artifacts of its own run and `attest` downloads the snapshots uploaded by that gate |
 | Managed repositories | Full integration checks them out over HTTPS without credentials at the integration pins. It builds and runs Core only in the Core smoke and checks the community repository for [checkout provenance](integration.md#coverage). The Release workflow separately pins the shared tools it runs |
 | Analysis | Every workflow passes actionlint and zizmor; see [workflow analyzers](#workflow-analyzers) |
 
@@ -514,13 +523,15 @@ token with write access to a job that runs pull request code.
 | `actions/setup-python` | v7.1.0 | `6d4fd22b20465ccc0f7354476588e8df7c9ca0e0` |
 | `actions/upload-artifact` | v7.0.2 | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` |
 | `actions/download-artifact` | v8.0.2 | `9000827ccba6bdab643e8b6fd33ac0654aef8333` |
+| `actions/attest` | v4.2.2 | `1e69f48acb82d1966a394da916b4c1698aa569d6` |
 | `actions/create-github-app-token` | v3.4.0 | `f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc` |
 
 On 2026-12-03, `git ls-remote` showed that each release tag of
 `actions/checkout` and `actions/setup-python` points to the listed commit,
 on 2026-12-08 that the tag of `actions/upload-artifact` does, and on
 2026-12-09 that the tag of `actions/download-artifact` does. The GitHub
-API confirmed the `actions/create-github-app-token` tag on 2026-12-11.
+API confirmed the `actions/attest` and `actions/create-github-app-token` tags
+on 2026-12-11.
 Dependabot proposes action updates as described in
 [Dependabot updates](tooling.md#dependabot-updates). To update an action, by
 hand or in a Dependabot pull request, review its release notes, verify that
@@ -563,6 +574,7 @@ run is not a CI result. Report it as local validation in the pull request.
 [actionlint release]: https://github.com/rhysd/actionlint/releases/tag/v1.7.12
 [zizmor]: https://docs.zizmor.sh/
 [PyPI JSON API]: https://pypi.org/pypi/zizmor/json
+[GitHub artifact attestation support]: https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations
 [same reviewed release tools]: https://github.com/OpenTLV/.github/tree/c46a3e394f1537e3b0ce28b75b1a599c8e0a8ff6/scripts
 [organization release policy]: https://github.com/OpenTLV/.github/blob/c46a3e394f1537e3b0ce28b75b1a599c8e0a8ff6/docs/releases.md
 [run #3]: https://github.com/OpenTLV/opentlv-workspace/actions/runs/48046702742
