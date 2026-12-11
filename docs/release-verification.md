@@ -17,8 +17,9 @@ Run the commands in the same Bash session from a clean Workspace checkout
 at the reviewed candidate commit. Use an authenticated GitHub CLI session
 with read access to Actions, and have GnuPG, Python, jq, curl, unzip, and
 `sha256sum` available.
-Set `version`, `candidate`, and `run_id` from the release record. The example
-uses the recorded RC. Set `public_key` to the independently retained
+Set `version`, `candidate`, and `run_id` from the release record.
+The [maintainer procedure](releasing.md#rehearse-with-the-published-releases)
+lists these values for both published releases. Set `public_key` to the independently retained
 Workspace public key and `fingerprint` to its approved signing fingerprint.
 
 ## Verify the tag and release metadata
@@ -26,9 +27,7 @@ Workspace public key and `fingerprint` to its approved signing fingerprint.
 ```bash
 set -euo pipefail
 repo=OpenTLV/opentlv-workspace
-version=0.1.0-rc.1
-candidate=3d8320fffb27a8ae9a8522320aaa28d3501fb4fd
-run_id=48776148969
+: "${version:?Set the version without v}" "${candidate:?Set the candidate SHA}" "${run_id:?Set the run ID}"
 tag="v$version"
 ref="refs/tags/$tag"
 test "$(git rev-parse HEAD)" = "$candidate"
@@ -71,7 +70,7 @@ esac
 jq -e --arg tag "$tag" --arg title "OpenTLV Workspace $version" \
   --argjson prerelease "$prerelease" --rawfile notes "$evidence/expected-notes.md" '
   .tag_name == $tag and .name == $title and .draft == false
-  and .prerelease == $prerelease and .body == $notes
+  and .prerelease == $prerelease and .body == $notes and (.assets | length) == 0
 ' "$evidence/release.json"
 ```
 

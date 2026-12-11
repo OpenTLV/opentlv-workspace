@@ -28,7 +28,8 @@ that binds a release candidate commit to its pins and to passed Full
 integration reports of that commit. The [release gate](docs/ci.md#release-gate)
 of the Release workflow runs Full integration of a dispatched candidate on
 `main` and, with `scripts/release_gate.py`, accepts it only with complete
-evidence of exactly that commit.
+evidence of exactly that commit. The [maintainer release procedure](docs/releasing.md)
+covers candidate review, publication, retries and independent verification.
 
 The managed repositories are cloned next to this checkout, and
 `opentlv.code-workspace` opens them together in VS Code. To set up the
