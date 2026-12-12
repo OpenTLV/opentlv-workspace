@@ -111,12 +111,10 @@ file rather than ignoring a key it does not know. At least one submodule
 is declared.
 
 The URL is always the canonical HTTPS URL, so the file is the same for
-every contributor and every CI runner. A contributor who prefers SSH
-rewrites it in their personal Git configuration, never in `.gitmodules`:
-
-```sh
-git config --global url."git@github.com:".insteadOf "https://github.com/"
-```
+every contributor and every CI runner. A contributor who prefers SSH sets
+other clone URLs in the `.git/config` of their own host checkout, never in
+`.gitmodules`, as [clone over SSH](development.md#clone-over-ssh)
+describes.
 
 ### Gitlinks
 
@@ -306,9 +304,13 @@ By default it reads the index, as the next commit will record it. Pass
 under test. Pass `--root <path>` to check another host checkout, and
 `--git <path>` to use another Git executable.
 
-The script uses only the Python standard library, reads only Git objects
-and `opentlv.code-workspace` in the host checkout, and needs no network
-access and no initialized submodule. It finds the host checkout from its own
+The script reads `.gitmodules`, the Gitlinks, and
+`opentlv.code-workspace` from the same Git objects, the index or the commit
+of `--revision`, and never from the work tree, so its result describes
+exactly the next commit or the checked commit. An unstaged change is
+therefore not checked until it is staged. The script uses only the Python
+standard library and needs no network access and no initialized
+submodule. It finds the host checkout from its own
 location, so it gives the same result from any working directory.
 
 The script prints one line for each problem, naming the file, the entry or

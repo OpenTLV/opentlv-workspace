@@ -18,6 +18,7 @@ from tests.support import (
     gitmodules_text,
     isolate_git,
     make_host,
+    run_git,
     set_gitlinks,
     workspace_text,
     write_text,
@@ -93,13 +94,54 @@ class CheckWorkspaceTest(unittest.TestCase):
 
     def test_missing_workspace_file(self) -> None:
         root = make_host(self.base / "parent")
-        (root / "opentlv.code-workspace").unlink()
+        revision = commit_all(root, "Add submodules")
+        run_git("rm", "--cached", "--quiet", "opentlv.code-workspace", cwd=root)
         self.assertEqual(
             self.problems(root),
             [
-                "opentlv.code-workspace: file not found; the workspace file must "
-                "exist at the repository root"
+                "opentlv.code-workspace: not found in the index; the workspace "
+                "file must exist at the repository root"
             ],
+        )
+        (root / "opentlv.code-workspace").unlink()
+        commit_all(root, "Remove the workspace file")
+        head = run_git("rev-parse", "HEAD", cwd=root).strip()
+        self.assertEqual(
+            self.problems(root, head),
+            [
+                f"opentlv.code-workspace: not found in the commit {head}; the "
+                "workspace file must exist at the repository root"
+            ],
+        )
+        self.assertEqual(self.problems(root, revision), [])
+
+    def test_workspace_file_is_read_from_the_same_source(self) -> None:
+        root = make_host(self.base / "parent")
+        revision = commit_all(root, "Add submodules")
+        workspace = root / "opentlv.code-workspace"
+        missing_host = (
+            "opentlv.code-workspace: folders: missing the host root "
+            "{'name': 'opentlv-workspace', 'path': '.'}"
+        )
+        # An unstaged change is not part of the next commit.
+        write_text(workspace, '{"folders": []}\n')
+        self.assertEqual(self.problems(root), [])
+        # Staged, it is; the commit is still checked as committed.
+        run_git("add", "opentlv.code-workspace", cwd=root)
+        self.assertIn(missing_host, self.problems(root))
+        self.assertEqual(self.problems(root, revision), [])
+        # A committed change is found in that commit whatever the work tree holds.
+        changed = commit_all(root, "Empty the editor workspace")
+        write_text(workspace, workspace_text(VALID_ENTRIES))
+        self.assertIn(missing_host, self.problems(root, changed))
+
+    def test_workspace_file_that_is_not_utf8(self) -> None:
+        root = make_host(self.base / "parent")
+        (root / "opentlv.code-workspace").write_bytes(b'{"folders": "\xff"}\n')
+        run_git("add", "opentlv.code-workspace", cwd=root)
+        self.assertEqual(
+            self.problems(root),
+            ["opentlv.code-workspace: is not valid UTF-8; save the file as UTF-8"],
         )
 
     def test_index_is_checked_not_head(self) -> None:

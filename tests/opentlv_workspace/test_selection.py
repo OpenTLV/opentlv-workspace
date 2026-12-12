@@ -267,6 +267,28 @@ class SelectExistingTest(_ScenarioTest):
             self.assertEqual(verified.revision, checkout.component.revision)
             self.assertEqual(verified.origin, checkout.component.repository.identity)
 
+    def test_submodules_cloned_over_ssh_by_local_urls_are_accepted(self) -> None:
+        # docs/development.md: override the clone URLs in the host's own
+        # .git/config, which changes no global configuration.
+        run_git("submodule", "--quiet", "init", cwd=self.host)
+        for repository in MANAGED:
+            run_git(
+                "config",
+                f"submodule.repos/{repository.directory}.url",
+                f"git@github.com:{repository.owner}/{repository.name}.git",
+                cwd=self.host,
+            )
+        run_git("submodule", "--quiet", "update", cwd=self.host)
+        selected = select_existing(self.plan())
+        self.assertEqual(selected.diagnostics, ())
+        for checkout in selected.checkouts:
+            verified = checkout.verification
+            assert verified is not None
+            self.assertTrue(verified.verified, checkout.problem)
+            origin = run_git("remote", "get-url", "origin", cwd=checkout.path)
+            self.assertTrue(origin.startswith("git@github.com:"), origin)
+        self.assertEqual(run_git("status", "--porcelain", cwd=self.host), "")
+
     def test_selects_only_managed_repositories(self) -> None:
         self.workspace.init_submodules()
         make_checkout(self.repos / "other", origin="git@github.com:OpenTLV/other.git")

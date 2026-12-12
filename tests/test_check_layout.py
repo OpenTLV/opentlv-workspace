@@ -20,6 +20,7 @@ from tests.support import (
     gitmodules_text,
     isolate_git,
     make_host,
+    run_git,
     set_gitlinks,
     write_text,
 )
@@ -112,12 +113,20 @@ class CheckLayoutScriptTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertTrue(result.stderr.startswith("error: git: "), result.stderr)
 
-    def test_workspace_file_is_read_from_work_tree(self) -> None:
+    def test_workspace_file_is_read_from_the_index_or_the_revision(self) -> None:
         root = make_host(self.base / "parent")
+        revision = commit_all(root, "Add submodules")
         write_text(root / "opentlv.code-workspace", '{"folders": []}\n')
+        result = run(str(SCRIPT), "--root", str(root), cwd=self.base)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        run_git("add", "opentlv.code-workspace", cwd=root)
         result = run(str(SCRIPT), "--root", str(root), cwd=self.base)
         self.assertEqual(result.returncode, 1)
         self.assertIn("missing the host root", result.stderr)
+        result = run(
+            str(SCRIPT), "--root", str(root), "--revision", revision, cwd=self.base
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":

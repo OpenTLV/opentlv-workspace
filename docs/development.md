@@ -137,18 +137,46 @@ git submodule update --init
 ```
 
 Git clones each repository from the canonical HTTPS URL in `.gitmodules`
-and checks out the pinned commit with a detached `HEAD`. To clone over SSH
-instead, rewrite the URLs in your personal Git configuration before you
-initialize, never in `.gitmodules`:
-
-```sh
-git config --global url."git@github.com:".insteadOf "https://github.com/"
-```
+and checks out the pinned commit with a detached `HEAD`. To clone over SSH,
+see [clone over SSH](#clone-over-ssh) before you initialize.
 
 To initialize only some submodules, name their paths, for example
 `git submodule update --init -- repos/opentlv`. The workspace needs no
 nested submodules, so `--recursive` is not needed. Each managed repository
 has its own contributor setup, which the workspace does not install.
+
+### Clone over SSH
+
+`.gitmodules` always names the canonical HTTPS URLs. To clone over SSH,
+copy the URLs into the `.git/config` of your host checkout with
+`git submodule init`, change them there, and then clone. In Git Bash or
+another POSIX shell, from the host checkout:
+
+```sh
+git submodule init
+git config --file .gitmodules --get-regexp '\.url$' |
+  while read -r key url; do
+    git config "$key" "git@github.com:${url#https://github.com/}"
+  done
+git submodule update
+```
+
+This changes only this host checkout. The `origin` of each submodule is
+then its SSH URL, which [checkout verification](integration.md#checkout-verification)
+accepts like the HTTPS URL. `git submodule sync` resets the URLs to those
+of `.gitmodules`, and a submodule added later starts with its HTTPS URL;
+run the commands again in either case.
+
+You can instead rewrite the URLs for every repository on your machine with
+a global setting. It changes every HTTPS URL of the OpenTLV organization
+that Git uses for you, in every repository, not only in the workspace:
+
+```sh
+git config --global url."git@github.com:OpenTLV/".insteadOf "https://github.com/OpenTLV/"
+```
+
+Remove it again with
+`git config --global --unset url."git@github.com:OpenTLV/".insteadOf`.
 
 ### Work in a submodule
 

@@ -5,9 +5,10 @@
 
 Checks .gitmodules and the Gitlinks against the rules in docs/layout.md and
 checks that opentlv.code-workspace lists exactly the roots that the
-submodules require. The submodules are read from the index, as the next
-commit will record them, or from a commit with --revision. Submodules do
-not need to be initialized, and no network access is used.
+submodules require. All three are read from the index, as the next commit
+will record them, or from a commit with --revision, never from the work
+tree. Submodules do not need to be initialized, and no network access is
+used.
 
 Exit status: 0 if the layout is valid, 1 if a problem is found, and 2 for a
 usage error.

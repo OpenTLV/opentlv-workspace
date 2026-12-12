@@ -44,19 +44,14 @@ These steps keep every sibling checkout until you decide to remove it.
 2. Update the host checkout to 0.2, for example with `git pull` on `main`,
    or clone it again as described in
    [set up a clean checkout](development.md#set-up-a-clean-checkout).
-3. If you use SSH, set the URL rewrite in your personal Git configuration:
-
-   ```sh
-   git config --global url."git@github.com:".insteadOf "https://github.com/"
-   ```
-
-4. Initialize the submodules from the host checkout:
+3. Initialize the submodules from the host checkout. To clone over SSH,
+   follow [clone over SSH](development.md#clone-over-ssh) instead.
 
    ```sh
    git submodule update --init
    ```
 
-5. To continue a local branch of a sibling checkout inside its submodule,
+4. To continue a local branch of a sibling checkout inside its submodule,
    fetch it from the sibling path. From the host checkout:
 
    ```sh
@@ -66,12 +61,12 @@ These steps keep every sibling checkout until you decide to remove it.
 
    The path is relative to `repos/opentlv`, so `../../../opentlv` is the
    sibling checkout next to the host.
-6. Reopen `opentlv.code-workspace` in VS Code. Its roots now point into
+5. Reopen `opentlv.code-workspace` in VS Code. Its roots now point into
    `repos/`.
-7. Install the new pre-commit hook configuration with `pre-commit install`
+6. Install the new pre-commit hook configuration with `pre-commit install`
    from the activated environment, and run the
    [local checks](development.md#run-the-local-checks).
-8. Remove the sibling checkouts by hand once you no longer need them. No
+7. Remove the sibling checkouts by hand once you no longer need them. No
    workspace command removes them.
 
 ## Commands and automation

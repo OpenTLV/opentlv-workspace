@@ -46,19 +46,34 @@ def check_editor_workspace(
     """
     source = str(path) if source is None else source
     text, message = _read_text(path)
-    if text is not None:
-        try:
-            data = json.loads(text, object_pairs_hook=_reject_duplicate_keys)
-        except _DuplicateKeyError as error:
-            message = f"duplicate JSON key {error.key!r}"
-        except json.JSONDecodeError as error:
-            message = (
-                f"invalid JSON at line {error.lineno}, column {error.colno}: "
-                f"{error.msg}; the file must be plain JSON without comments or "
-                "trailing commas"
-            )
-        else:
-            return validate_editor_workspace(data, repositories, source=source)
+    if text is None:
+        return [Diagnostic(source, None, message)]
+    return check_editor_text(text, repositories, source=source)
+
+
+def check_editor_text(
+    text: str,
+    repositories: Sequence[Repository] | None,
+    *,
+    source: str = WORKSPACE_FILE,
+) -> list[Diagnostic]:
+    """Check the content ``text`` of a workspace file.
+
+    It must be plain JSON that :func:`validate_editor_workspace` accepts.
+    ``repositories`` is used as in :func:`check_editor_workspace`.
+    """
+    try:
+        data = json.loads(text, object_pairs_hook=_reject_duplicate_keys)
+    except _DuplicateKeyError as error:
+        message = f"duplicate JSON key {error.key!r}"
+    except json.JSONDecodeError as error:
+        message = (
+            f"invalid JSON at line {error.lineno}, column {error.colno}: "
+            f"{error.msg}; the file must be plain JSON without comments or "
+            "trailing commas"
+        )
+    else:
+        return validate_editor_workspace(data, repositories, source=source)
     return [Diagnostic(source, None, message)]
 
 
