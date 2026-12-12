@@ -17,9 +17,9 @@ the managed repositories and builds Core.
 
 | Workflow | File | Triggers | Job (check name) | Checks |
 | --- | --- | --- | --- | --- |
-| PR | `.github/workflows/pr.yml` | Pull requests targeting `main`, manual dispatch | `quality` | Installs the hash-locked contributor tools, runs `pip check`, and runs every pre-commit hook on all files |
-| Tests | `.github/workflows/tests.yml` | Pull requests targeting `main`, pushes to `main`, manual dispatch | `tests` | Runs the inventory check and the offline workspace tests on Windows, Linux, and macOS with every supported CPython release, and fails on an unexpected skip |
-| Workflow analyzers | `.github/workflows/workflow-analyzers.yml` | Pull requests targeting `main`, pushes to `main`, manual dispatch | `workflow-analyzers` | Checks every workflow with actionlint, and every workflow and the Dependabot configuration with zizmor |
+| PR | `.github/workflows/pr.yml` | Pull requests targeting `main` or [`develop`](#temporary-develop-branch), manual dispatch | `quality` | Installs the hash-locked contributor tools, runs `pip check`, and runs every pre-commit hook on all files |
+| Tests | `.github/workflows/tests.yml` | Pull requests targeting `main` or `develop`, pushes to `main` or `develop`, manual dispatch | `tests` | Runs the inventory check and the offline workspace tests on Windows, Linux, and macOS with every supported CPython release, and fails on an unexpected skip |
+| Workflow analyzers | `.github/workflows/workflow-analyzers.yml` | Pull requests targeting `main` or `develop`, pushes to `main` or `develop`, manual dispatch | `workflow-analyzers` | Checks every workflow with actionlint, and every workflow and the Dependabot configuration with zizmor |
 | Full integration | `.github/workflows/full-integration.yml` | Manual dispatch, calls from another workflow of this repository | `full-integration` | Checks out the pinned commits, runs full integration of both checkout scenarios on Linux, Windows, and macOS, with the Core smoke on Linux and Windows and checkout provenance only on macOS, and uploads the reports |
 | Release | `.github/workflows/release.yml` | Manual dispatch on `main` | `candidate`, `release-gate`, `attest`, `publish` | Validates the version and [Full integration evidence](#release-gate) for the reviewed commit, attests both release snapshots and publishes its signed tag and GitHub Release |
 
@@ -27,6 +27,18 @@ The `quality` and `workflow-analyzers` jobs run on GitHub-hosted
 Ubuntu 24.04 x86-64 runners with CPython 3.11, the [supported minimum](layout.md#python-support).
 The `Tests` matrix is described in [test matrix](#test-matrix), and the
 platforms of full integration in [full integration](#full-integration).
+
+### Temporary develop branch
+
+During the Git submodule migration (#111), migration pull requests target
+the temporary `develop` branch instead of `main`. The PR, Tests, and
+Workflow analyzers workflows therefore also run for pull requests targeting
+`develop` and for pushes to it, with the same jobs, check names,
+permissions, and concurrency rules as for `main`. Full integration and
+Release are unchanged, and Release still publishes only from `main`.
+
+The `develop` triggers are temporary. After the migration merges into
+`main`, a cleanup pull request removes them before the 0.2.0 release.
 
 ### PR quality
 
@@ -52,7 +64,8 @@ would make. The hooks include the inventory check. The
 The `Tests` workflow runs the workspace's own checks with every
 [supported CPython release](layout.md#python-support) on each hosted
 operating system, 15 combinations in total. It checks the pull request merge
-commit and runs again on each push to `main` to check the resulting commit.
+commit and runs again on each push to `main` or `develop` to check the
+resulting commit.
 To check a ref on demand, use **Run workflow** in **Actions → Tests**.
 
 | Runner image | Architecture | CPython |
@@ -131,12 +144,12 @@ zizmor --offline --strict-collection --collect=workflows,dependabot .
 - **zizmor offline.** Pull requests and manual runs use offline mode, so a
   pull request run makes no GitHub API calls and needs no token.
   `--strict-collection` fails the run when a workflow cannot be parsed.
-- **zizmor online.** Pushes to `main` run zizmor without `--offline`. The
-  online step receives the job's read-only `GITHUB_TOKEN` as `GH_TOKEN` and
-  also runs the audits that query GitHub, such as `impostor-commit`, which
-  rejects a pinned commit that is not part of the action's repository, and
-  `ref-version-mismatch`, which rejects a version comment that does not
-  match the pinned commit.
+- **zizmor online.** Pushes to `main` or `develop` run zizmor without
+  `--offline`. The online step receives the job's read-only `GITHUB_TOKEN`
+  as `GH_TOKEN` and also runs the audits that query GitHub, such as
+  `impostor-commit`, which rejects a pinned commit that is not part of the
+  action's repository, and `ref-version-mismatch`, which rejects a version
+  comment that does not match the pinned commit.
 - **Thresholds.** zizmor fails on any finding at its default persona and
   severity. No `--exit-codes`, `--min-severity`, or `--min-confidence`
   option, configuration file, or `continue-on-error` weakens either tool.
@@ -507,7 +520,7 @@ A failing check fails its job, and a failing job fails the workflow run:
 | Untrusted input | Matrix values and the `core-smoke`, `candidate-sha`, and `version` inputs reach `run` scripts through environment variables and are validated before use |
 | Triggers | `pull_request` runs contributor code without secrets or write access; `pull_request_target` and `workflow_run` are not used. Full integration runs only on `workflow_dispatch` and `workflow_call`, and Release only on `workflow_dispatch` on `main` |
 | Timeouts | Ten minutes per `quality` and `workflow-analyzers` job, 15 minutes per matrix combination, five minutes for the aggregate `tests` and `full-integration` jobs and for `candidate` and `attest`, 60 minutes per Full integration platform, and ten minutes each for `release-gate` and `publish` |
-| Concurrency | A new push to a pull request cancels the older PR, Tests, and Workflow analyzers runs. Pushes to `main`, Full integration, and release validation each keep their own runs. Release publication shares a single group across versions |
+| Concurrency | A new push to a pull request cancels the older PR, Tests, and Workflow analyzers runs. Pushes to `main` or `develop`, Full integration, and release validation each keep their own runs. Release publication shares a single group across versions |
 | Runners and caches | GitHub-hosted ephemeral runners with no dependency cache. The gate downloads the Full integration report artifacts of its own run and `attest` downloads the snapshots uploaded by that gate |
 | Managed repositories | Full integration verifies [checkout provenance](integration.md#coverage) for every pinned revision over HTTPS without credentials. Only the Core smoke builds and runs code. The Release workflow separately pins the shared tools it runs |
 | Analysis | Every workflow passes actionlint and zizmor; see [workflow analyzers](#workflow-analyzers) |
