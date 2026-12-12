@@ -13,7 +13,7 @@ class Diagnostic:
     """A problem found in a checked file.
 
     ``source`` names the file, ``location`` the element within it, such as
-    an inventory entry, and ``message`` describes the problem and how to fix
+    a submodule entry, and ``message`` describes the problem and how to fix
     it.
     """
 

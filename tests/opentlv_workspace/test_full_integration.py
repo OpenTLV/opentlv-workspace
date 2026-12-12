@@ -44,11 +44,14 @@ from opentlv_workspace.selection import Scenario
 from tests.support import (
     REPOSITORY_CHECKS,
     SMOKE_STEPS,
-    VALID_PINS,
+    SYSTEM_GIT,
     WORKSPACE_CHECKS,
+    break_submodules,
+    commit_all,
+    isolate_git,
     make_host,
-    manifest_text,
     report_violations,
+    run_git,
     smoke_report_violations,
     write_text,
 )
@@ -134,7 +137,7 @@ def make_report(
             )
     return {
         "schema": "opentlv-integration-provenance",
-        "schema_version": 1,
+        "schema_version": 2,
         "status": status,
         "scenario": scenario,
         "workspace": {
@@ -197,7 +200,7 @@ def make_smoke_report(
         )
     return {
         "schema": "opentlv-core-smoke",
-        "schema_version": 1,
+        "schema_version": 2,
         "status": status,
         "scenario": scenario,
         "workspace": {
@@ -258,10 +261,14 @@ class FakeCheckTest(unittest.TestCase):
         self.script = self.base / "check" / "check_integration.py"
         self.script.parent.mkdir()
         write_text(self.script, FAKE_CHECK)
-        # The inventory and manifest of make_host() pin PINS.
+        # The committed Gitlinks of make_host() pin PINS.
+        if SYSTEM_GIT is None:
+            self.skipTest("Git is not installed")
+        isolate_git(self, self.base)
         self.root = make_host(self.base)
+        commit_all(self.root, "Add fixture workspace")
         self.output = self.base / "output"
-        self.behave(sibling=passed(Scenario.SIBLING), remote=passed(Scenario.REMOTE))
+        self.behave(existing=passed(Scenario.EXISTING), remote=passed(Scenario.REMOTE))
 
     def behave(self, **plans: tuple[int, object]) -> None:
         """Set the exit status and report of the fake check per scenario.
@@ -324,7 +331,7 @@ class RunFullIntegrationTest(FakeCheckTest):
                 for item in result.scenarios
             ],
             [
-                (Scenario.SIBLING, ScenarioOutcome.PASSED, 0),
+                (Scenario.EXISTING, ScenarioOutcome.PASSED, 0),
                 (Scenario.REMOTE, ScenarioOutcome.PASSED, 0),
             ],
         )
@@ -363,7 +370,7 @@ class RunFullIntegrationTest(FakeCheckTest):
         )
 
     def test_a_failed_scenario_does_not_stop_or_change_the_other(self) -> None:
-        self.behave(sibling=failed(Scenario.SIBLING), remote=passed(Scenario.REMOTE))
+        self.behave(existing=failed(Scenario.EXISTING), remote=passed(Scenario.REMOTE))
         result = self.run_all()
         self.assertFalse(result.passed)
         self.assertEqual(
@@ -373,11 +380,11 @@ class RunFullIntegrationTest(FakeCheckTest):
         self.assertEqual(result.problems, ())
         self.assertEqual(len(self.calls()), 2)
         # The evidence of the failure is kept.
-        sibling = json.loads((self.output / "sibling.json").read_text("utf-8"))
-        self.assertEqual(sibling["status"], "failed")
+        existing = json.loads((self.output / "existing.json").read_text("utf-8"))
+        self.assertEqual(existing["status"], "failed")
 
     def test_both_scenarios_can_fail(self) -> None:
-        self.behave(sibling=failed(Scenario.SIBLING), remote=failed(Scenario.REMOTE))
+        self.behave(existing=failed(Scenario.EXISTING), remote=failed(Scenario.REMOTE))
         result = self.run_all()
         self.assertFalse(result.passed)
         self.assertEqual(
@@ -386,7 +393,7 @@ class RunFullIntegrationTest(FakeCheckTest):
         )
 
     def test_rejected_evidence_fails_the_run(self) -> None:
-        self.behave(sibling=passed(Scenario.SIBLING), remote=(0, None))
+        self.behave(existing=passed(Scenario.EXISTING), remote=(0, None))
         result = self.run_all()
         self.assertFalse(result.passed)
         self.assertEqual(
@@ -396,19 +403,19 @@ class RunFullIntegrationTest(FakeCheckTest):
 
     def test_reports_with_different_workspace_revisions_fail_the_run(self) -> None:
         remote = make_report("remote", workspace_revision=OTHER_REVISION)
-        self.behave(sibling=passed(Scenario.SIBLING), remote=(0, remote))
+        self.behave(existing=passed(Scenario.EXISTING), remote=(0, remote))
         result = self.run_all()
         self.assertFalse(result.passed)
         self.assertEqual(
             result.problems,
             (
-                f"the scenarios record different workspace revisions (sibling "
+                f"the scenarios record different workspace revisions (existing "
                 f"{WORKSPACE_REVISION}, remote {OTHER_REVISION})",
             ),
         )
 
     def test_matching_reports_that_miss_a_pinned_repository_fail(self) -> None:
-        # Both reports agree with each other, but not with the manifest.
+        # Both reports agree with each other, but not with the Gitlinks.
         for status in ("passed", "failed"):
             with self.subTest(status=status):
                 code = 0 if status == "passed" else 1
@@ -426,7 +433,7 @@ class RunFullIntegrationTest(FakeCheckTest):
                 self.assertEqual(result.problems, ())
                 for item in result.scenarios:
                     self.assert_rejected(
-                        item, "does not list opentlv, which integration.toml pins"
+                        item, "does not list opentlv, which the Gitlinks pin"
                     )
 
     def test_matching_reports_with_another_revision_fail(self) -> None:
@@ -442,14 +449,11 @@ class RunFullIntegrationTest(FakeCheckTest):
         for item in result.scenarios:
             self.assert_rejected(
                 item,
-                "expects another repository or revision than integration.toml "
-                "for opentlv",
+                "expects another repository or revision than the Gitlinks for opentlv",
             )
 
     def test_pins_that_cannot_be_resolved_fail_the_run(self) -> None:
-        pins = [dict(item) for item in VALID_PINS]
-        pins[1]["revision"] = "main"
-        write_text(self.root / "integration.toml", manifest_text(pins))
+        break_submodules(self.root)
         result = self.run_all()
         self.assertFalse(result.passed)
         self.assertTrue(result.problems)
@@ -457,7 +461,7 @@ class RunFullIntegrationTest(FakeCheckTest):
             all(
                 problem.startswith(
                     "the pinned repositories cannot be resolved, so no report can "
-                    "pass: integration.toml: "
+                    "pass: .gitmodules: "
                 )
                 for problem in result.problems
             ),
@@ -482,8 +486,8 @@ class RunScenarioTest(FakeCheckTest):
     def test_missing_report_is_rejected(self) -> None:
         for status in (0, 1):
             with self.subTest(status=status):
-                self.behave(sibling=(status, None))
-                result = self.run_one(Scenario.SIBLING)
+                self.behave(existing=(status, None))
+                result = self.run_one(Scenario.EXISTING)
                 self.assert_rejected(
                     result,
                     "no report was written",
@@ -493,20 +497,20 @@ class RunScenarioTest(FakeCheckTest):
                 self.assertEqual(result.returncode, status)
 
     def test_an_earlier_report_is_removed_before_the_check(self) -> None:
-        path = self.output / "sibling.json"
+        path = self.output / "existing.json"
         path.parent.mkdir(parents=True)
-        write_text(path, json.dumps(make_report("sibling")))
-        self.behave(sibling=(0, None))
-        result = self.run_one(Scenario.SIBLING)
+        write_text(path, json.dumps(make_report("existing")))
+        self.behave(existing=(0, None))
+        result = self.run_one(Scenario.EXISTING)
         self.assert_rejected(result, "no report was written")
         self.assertFalse(path.exists())
 
     def test_an_earlier_report_that_cannot_be_removed_stops_the_scenario(
         self,
     ) -> None:
-        path = self.output / "sibling.json"
+        path = self.output / "existing.json"
         path.mkdir(parents=True)
-        result = self.run_one(Scenario.SIBLING)
+        result = self.run_one(Scenario.EXISTING)
         self.assert_rejected(
             result,
             "the report of an earlier run cannot be removed",
@@ -520,15 +524,15 @@ class RunScenarioTest(FakeCheckTest):
         for report, written in (
             (None, False),
             ("{", True),
-            (json.dumps(make_report("sibling")), True),
+            (json.dumps(make_report("existing")), True),
         ):
             with self.subTest(report=report):
-                self.behave(sibling=(0, report))
-                result = self.run_one(Scenario.SIBLING)
+                self.behave(existing=(0, report))
+                result = self.run_one(Scenario.EXISTING)
                 self.assertIs(result.written, written)
                 self.assertIs(result.report_written, written)
         # A parsed report was written, also in a result built by hand.
-        built = ScenarioResult(Scenario.SIBLING, Path("s.json"), 0, make_report("s"))
+        built = ScenarioResult(Scenario.EXISTING, Path("s.json"), 0, make_report("s"))
         self.assertTrue(built.report_written)
 
     def test_only_an_existing_report_needs_removal(self) -> None:
@@ -553,8 +557,8 @@ class RunScenarioTest(FakeCheckTest):
     def test_a_report_below_a_file_is_not_stale(self) -> None:
         # The check runs, cannot write its report, and is rejected for that.
         write_text(self.output, "not a directory\n")
-        self.behave(sibling=(1, None))
-        result = self.run_one(Scenario.SIBLING)
+        self.behave(existing=(1, None))
+        result = self.run_one(Scenario.EXISTING)
         self.assert_rejected(
             result, "no report was written; the check exited with status 1"
         )
@@ -581,8 +585,8 @@ class RunScenarioTest(FakeCheckTest):
             ("null", "is not a JSON object"),
         ):
             with self.subTest(text=text):
-                self.behave(sibling=(0, text))
-                self.assert_rejected(self.run_one(Scenario.SIBLING), expected)
+                self.behave(existing=(0, text))
+                self.assert_rejected(self.run_one(Scenario.EXISTING), expected)
 
     def test_report_that_is_not_utf8_is_rejected(self) -> None:
         path = self.base / "report.json"
@@ -595,30 +599,30 @@ class RunScenarioTest(FakeCheckTest):
         for status, report, expected in (
             (
                 0,
-                make_report("sibling", status="failed"),
+                make_report("existing", status="failed"),
                 "says failed, but the check exited with status 0",
             ),
             (
                 1,
-                make_report("sibling"),
+                make_report("existing"),
                 "says passed, but the check exited with status 1",
             ),
-            (2, make_report("sibling", status="failed"), "unexpected status 2"),
-            (-9, make_report("sibling", status="failed"), "unexpected status -9"),
+            (2, make_report("existing", status="failed"), "unexpected status 2"),
+            (-9, make_report("existing", status="failed"), "unexpected status -9"),
         ):
             with self.subTest(status=status):
                 result = ScenarioResult(
-                    Scenario.SIBLING,
-                    self.output / "sibling.json",
+                    Scenario.EXISTING,
+                    self.output / "existing.json",
                     status,
                     report,
-                    tuple(report_problems(report, Scenario.SIBLING, status, PINS)),
+                    tuple(report_problems(report, Scenario.EXISTING, status, PINS)),
                 )
                 self.assert_rejected(result, expected)
 
     def test_unexpected_exit_status_of_the_check_is_rejected(self) -> None:
-        self.behave(sibling=(3, make_report("sibling", status="failed")))
-        result = self.run_one(Scenario.SIBLING)
+        self.behave(existing=(3, make_report("existing", status="failed")))
+        result = self.run_one(Scenario.EXISTING)
         self.assert_rejected(result, "unexpected status 3")
         self.assertEqual(result.returncode, 3)
 
@@ -629,37 +633,37 @@ class ReportProblemsTest(unittest.TestCase):
     ) -> list[str]:
         if status is None:
             status = 0 if report.get("status") == "passed" else 1
-        return report_problems(report, Scenario.SIBLING, status, PINS)
+        return report_problems(report, Scenario.EXISTING, status, PINS)
 
     def test_documented_reports_are_accepted(self) -> None:
-        self.assertEqual(self.problems(make_report("sibling")), [])
-        self.assertEqual(self.problems(make_report("sibling", status="failed")), [])
+        self.assertEqual(self.problems(make_report("existing")), [])
+        self.assertEqual(self.problems(make_report("existing", status="failed")), [])
 
     def test_failed_report_without_a_workspace_revision_is_accepted(self) -> None:
-        report = make_report("sibling", status="failed", workspace_revision=None)
+        report = make_report("existing", status="failed", workspace_revision=None)
         self.assertEqual(self.problems(report), [])
 
     def test_other_formats_and_versions_are_rejected(self) -> None:
         for key, value in (
             ("schema", "other"),
-            ("schema_version", 2),
+            ("schema_version", 1),
             ("schema_version", True),
-            ("schema_version", "1"),
+            ("schema_version", "2"),
         ):
             with self.subTest(key=key, value=value):
-                report = make_report("sibling")
+                report = make_report("existing")
                 report[key] = value
                 self.assertEqual(
                     self.problems(report),
-                    ["is not an opentlv-integration-provenance report of version 1"],
+                    ["is not an opentlv-integration-provenance report of version 2"],
                 )
-        report = make_report("sibling")
+        report = make_report("existing")
         del report["schema"]
         self.assertEqual(len(self.problems(report)), 1)
 
     def test_malformed_reports_are_rejected(self) -> None:
         def change(path: tuple[object, ...], value: object) -> dict[str, Any]:
-            report = make_report("sibling")
+            report = make_report("existing")
             target: Any = report
             for key in path[:-1]:
                 target = target[key]
@@ -718,11 +722,11 @@ class ReportProblemsTest(unittest.TestCase):
     def test_report_of_another_scenario_is_rejected(self) -> None:
         self.assertEqual(
             self.problems(make_report("remote")),
-            ["records the 'remote' scenario, not 'sibling'"],
+            ["records the 'remote' scenario, not 'existing'"],
         )
 
     def test_unknown_status_is_rejected(self) -> None:
-        report = make_report("sibling")
+        report = make_report("existing")
         report["status"] = "skipped"
         self.assertIn(
             "has the unknown status 'skipped'", self.problems(report, status=0)
@@ -730,7 +734,7 @@ class ReportProblemsTest(unittest.TestCase):
 
     def test_passed_report_must_show_every_check_passed(self) -> None:
         def passed_report(**changes: Any) -> dict[str, Any]:
-            report = make_report("sibling", status="failed")
+            report = make_report("existing", status="failed")
             report["status"] = "passed"
             report.update(changes)
             return report
@@ -739,7 +743,7 @@ class ReportProblemsTest(unittest.TestCase):
         self.assertIn("says passed, but opentlv is failed", self.problems(report))
         self.assertIn("says passed, but lists 1 problem(s)", self.problems(report))
 
-        report = make_report("sibling")
+        report = make_report("existing")
         report["repositories"][1]["actual"]["repository"] = "github.com/Fork/opentlv"
         self.assertEqual(
             self.problems(report),
@@ -749,35 +753,35 @@ class ReportProblemsTest(unittest.TestCase):
             ],
         )
 
-        report = make_report("sibling")
+        report = make_report("existing")
         report["workspace"]["status"] = "not-checked"
         self.assertEqual(
             self.problems(report), ["says passed, but the workspace is not-checked"]
         )
 
-        report = make_report("sibling", workspace_revision=None)
+        report = make_report("existing", workspace_revision=None)
         self.assertEqual(
             self.problems(report), ["says passed, but records no workspace revision"]
         )
 
-        report = make_report("sibling", pins=())
+        report = make_report("existing", pins=())
         self.assertEqual(
             self.problems(report),
             [
                 "says passed, but lists no pinned repository",
-                "does not list .github, opentlv, which integration.toml pins",
+                "does not list .github, opentlv, which the Gitlinks pin",
             ],
         )
 
     def test_passed_report_with_a_failed_check_is_rejected(self) -> None:
         # The status of each entry says verified, but a check failed.
-        report = make_report("sibling")
+        report = make_report("existing")
         report["repositories"][1]["checks"]["origin"] = "failed"
         self.assertEqual(
             self.problems(report),
             ["says passed, but the origin check of opentlv is failed"],
         )
-        report = make_report("sibling")
+        report = make_report("existing")
         report["workspace"]["checks"]["clean-work-tree"] = "not-run"
         self.assertEqual(
             self.problems(report),
@@ -791,20 +795,20 @@ class ReportProblemsTest(unittest.TestCase):
                 "missing",
                 PINS[1:],
                 "passed",
-                ["does not list .github, which integration.toml pins"],
+                ["does not list .github, which the Gitlinks pin"],
             ),
             (
                 "extra",
                 extra,
                 "passed",
-                ["lists other, which integration.toml does not pin"],
+                ["lists other, which the Gitlinks do not pin"],
             ),
             (
                 "other repository",
                 (PINS[0], (PINS[1][0], "github.com/Fork/opentlv", PINS[1][2])),
                 "passed",
                 [
-                    "expects another repository or revision than integration.toml "
+                    "expects another repository or revision than the Gitlinks "
                     "for opentlv"
                 ],
             ),
@@ -813,8 +817,8 @@ class ReportProblemsTest(unittest.TestCase):
                 (PINS[1], PINS[0]),
                 "passed",
                 [
-                    "does not list the repositories of integration.toml once "
-                    "each, in inventory order"
+                    "does not list the repositories of the Gitlinks once "
+                    "each, in .gitmodules order"
                 ],
             ),
             (
@@ -822,24 +826,24 @@ class ReportProblemsTest(unittest.TestCase):
                 (*PINS, PINS[1]),
                 "failed",
                 [
-                    "does not list the repositories of integration.toml once "
-                    "each, in inventory order"
+                    "does not list the repositories of the Gitlinks once "
+                    "each, in .gitmodules order"
                 ],
             ),
             (
                 "failed, missing",
                 PINS[:1],
                 "failed",
-                ["does not list opentlv, which integration.toml pins"],
+                ["does not list opentlv, which the Gitlinks pin"],
             ),
         ):
             with self.subTest(name):
-                report = make_report("sibling", status=status, pins=pins)
+                report = make_report("existing", status=status, pins=pins)
                 self.assertEqual(self.problems(report), expected)
 
     def test_failed_report_without_repositories_is_accepted(self) -> None:
         # The check lists no repository when it cannot resolve its plan.
-        report = make_report("sibling", status="failed")
+        report = make_report("existing", status="failed")
         report["repositories"] = []
         report["problems"] = [
             {"source": "git", "location": None, "message": "Git is not installed"}
@@ -847,19 +851,19 @@ class ReportProblemsTest(unittest.TestCase):
         self.assertEqual(self.problems(report), [])
 
     def test_unknown_pins_reject_passed_reports_only(self) -> None:
-        passed_report = make_report("sibling")
+        passed_report = make_report("existing")
         self.assertEqual(
-            report_problems(passed_report, Scenario.SIBLING, 0, None),
+            report_problems(passed_report, Scenario.EXISTING, 0, None),
             [
                 "says passed, but the pinned repositories of the host checkout "
                 "cannot be resolved"
             ],
         )
-        failed_report = make_report("sibling", status="failed")
-        self.assertEqual(report_problems(failed_report, Scenario.SIBLING, 1, None), [])
+        failed_report = make_report("existing", status="failed")
+        self.assertEqual(report_problems(failed_report, Scenario.EXISTING, 1, None), [])
 
     def test_failed_report_must_list_a_problem(self) -> None:
-        report = make_report("sibling", status="failed")
+        report = make_report("existing", status="failed")
         report["problems"] = []
         self.assertEqual(self.problems(report), ["says failed, but lists no problem"])
 
@@ -892,48 +896,65 @@ class ReportProblemsTest(unittest.TestCase):
 
 class ReadPinsTest(unittest.TestCase):
     def setUp(self) -> None:
+        if SYSTEM_GIT is None:
+            self.skipTest("Git is not installed")
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.root = make_host(Path(tmp.name))
+        base = Path(tmp.name).resolve()
+        isolate_git(self, base)
+        self.root = make_host(base)
 
-    def test_returns_the_pins_in_inventory_order(self) -> None:
-        self.assertEqual(read_pins(self.root), (PINS, []))
+    def test_returns_the_pins_of_head_in_gitmodules_order(self) -> None:
+        commit_all(self.root, "Add fixture workspace")
+        self.assertEqual(read_pins(self.root, SYSTEM_GIT), (PINS, []))
 
-    def test_invalid_inventory_or_manifest_gives_no_pins(self) -> None:
-        for name in ("repositories.toml", "integration.toml"):
-            with self.subTest(name=name):
-                original = (self.root / name).read_bytes()
-                write_text(self.root / name, "version = 1\n")
-                pins, problems = read_pins(self.root)
-                self.assertIsNone(pins)
-                self.assertTrue(problems)
-                self.assertTrue(all(name in problem for problem in problems))
-                (self.root / name).write_bytes(original)
+    def test_staged_changes_do_not_change_the_pins(self) -> None:
+        commit_all(self.root, "Add fixture workspace")
+        run_git(
+            "update-index",
+            "--cacheinfo",
+            f"160000,{'3' * 40},repos/opentlv",
+            cwd=self.root,
+        )
+        self.assertEqual(read_pins(self.root, SYSTEM_GIT), (PINS, []))
+
+    def test_invalid_submodules_give_no_pins(self) -> None:
+        commit_all(self.root, "Add fixture workspace")
+        break_submodules(self.root)
+        pins, problems = read_pins(self.root, SYSTEM_GIT)
+        self.assertIsNone(pins)
+        self.assertTrue(problems)
+        self.assertTrue(all(".gitmodules" in problem for problem in problems))
+
+    def test_host_without_a_commit_gives_no_pins(self) -> None:
+        pins, problems = read_pins(self.root, SYSTEM_GIT)
+        self.assertIsNone(pins)
+        self.assertEqual(len(problems), 1)
 
 
 class CompareScenariosTest(unittest.TestCase):
     def test_rejected_reports_are_not_compared(self) -> None:
-        sibling = result(Scenario.SIBLING, make_report("sibling"))
+        existing = result(Scenario.EXISTING, make_report("existing"))
         remote = make_report("remote", workspace_revision=OTHER_REVISION)
         self.assertEqual(
-            compare_scenarios([sibling, result(Scenario.REMOTE, remote, "bad")]), []
+            compare_scenarios([existing, result(Scenario.REMOTE, remote, "bad")]), []
         )
         self.assertEqual(
-            compare_scenarios([sibling, result(Scenario.REMOTE, None, "none")]), []
+            compare_scenarios([existing, result(Scenario.REMOTE, None, "none")]), []
         )
 
     def test_failed_reports_are_compared(self) -> None:
-        sibling = make_report("sibling", status="failed", workspace_revision=None)
+        existing = make_report("existing", status="failed", workspace_revision=None)
         remote = make_report("remote", status="failed")
         self.assertEqual(
             compare_scenarios(
                 [
-                    result(Scenario.SIBLING, sibling),
+                    result(Scenario.EXISTING, existing),
                     result(Scenario.REMOTE, remote),
                 ]
             ),
             [
-                "the scenarios record different workspace revisions (sibling none, "
+                "the scenarios record different workspace revisions (existing none, "
                 f"remote {WORKSPACE_REVISION})"
             ],
         )
@@ -944,12 +965,12 @@ class RepositoryCoverageTest(FakeCheckTest):
         return {item.directory: item.verified for item in result.coverage}
 
     def test_community_checkout_failure_blocks_full_integration(self) -> None:
-        # The community repository is the first pin; fail it in the sibling
+        # The community repository is the first pin; fail it in the existing
         # scenario only.
-        report = make_report("sibling", status="failed", pins=PINS[:1])
-        core = make_report("sibling", pins=PINS[1:])["repositories"]
+        report = make_report("existing", status="failed", pins=PINS[:1])
+        core = make_report("existing", pins=PINS[1:])["repositories"]
         report["repositories"].extend(core)
-        self.behave(sibling=(1, report), remote=passed(Scenario.REMOTE))
+        self.behave(existing=(1, report), remote=passed(Scenario.REMOTE))
         result = self.run_all()
         self.assertFalse(result.passed)
         self.assertEqual(
@@ -961,22 +982,22 @@ class RepositoryCoverageTest(FakeCheckTest):
         self.assertFalse(community.complete)
         self.assertEqual(
             community.summary,
-            "incomplete: verified in remote only, not in sibling; no runtime "
+            "incomplete: verified in remote only, not in existing; no runtime "
             "contract, so nothing from it is ever run",
         )
 
     def test_failed_scenario_verifies_only_the_checkouts_it_passed(self) -> None:
         # The fixture fails the last pin, the Core repository.
-        self.behave(sibling=passed(Scenario.SIBLING), remote=failed(Scenario.REMOTE))
+        self.behave(existing=passed(Scenario.EXISTING), remote=failed(Scenario.REMOTE))
         result = self.run_all()
         self.assertFalse(result.passed)
         self.assertEqual(
             self.verified(result),
-            {".github": SCENARIOS, "opentlv": (Scenario.SIBLING,)},
+            {".github": SCENARIOS, "opentlv": (Scenario.EXISTING,)},
         )
 
     def test_rejected_evidence_verifies_nothing(self) -> None:
-        self.behave(sibling=(0, None), remote=(0, None))
+        self.behave(existing=(0, None), remote=(0, None))
         result = self.run_all()
         self.assertFalse(result.passed)
         self.assertEqual(self.verified(result), {".github": (), "opentlv": ()})
@@ -988,9 +1009,7 @@ class RepositoryCoverageTest(FakeCheckTest):
 
     def test_unresolved_pins_have_no_coverage(self) -> None:
         self.assertEqual(repository_coverage(None, []), ((), []))
-        pins = [dict(item) for item in VALID_PINS]
-        pins[0]["revision"] = "main"
-        write_text(self.root / "integration.toml", manifest_text(pins))
+        break_submodules(self.root)
         result = self.run_all()
         self.assertFalse(result.passed)
         self.assertEqual(result.coverage, ())
@@ -1007,8 +1026,7 @@ class RepositoryCoverageTest(FakeCheckTest):
             [
                 "github.com/OpenTLV/other has no runtime contract in "
                 "scripts/opentlv_workspace/coverage.py, so its coverage cannot be "
-                "stated; classify it in the pull request that adds it to "
-                "repositories.toml"
+                "stated; classify it in the pull request that adds its submodule"
             ],
         )
         other = coverage[2]
@@ -1017,7 +1035,7 @@ class RepositoryCoverageTest(FakeCheckTest):
         self.assertFalse(other.complete)
         self.assertEqual(
             other.summary,
-            "checkout-only: verified in sibling and remote; no known runtime contract",
+            "checkout-only: verified in existing and remote; no known runtime contract",
         )
         # Even without the problem, the result cannot pass.
         self.assertFalse(FullResult(tuple(results), (), coverage).passed)
@@ -1032,13 +1050,13 @@ class RepositoryCoverageTest(FakeCheckTest):
             lambda entry: entry["checks"].update(origin="not-run"),
             lambda entry: entry.update(status="failed"),
         ):
-            report = make_report("sibling", status="failed")
+            report = make_report("existing", status="failed")
             change(report["repositories"][0])
             tampered.append(report)
         for report in tampered:
             with self.subTest(entry=report["repositories"][0]):
                 coverage, _ = repository_coverage(
-                    PINS, [result(Scenario.SIBLING, report)]
+                    PINS, [result(Scenario.EXISTING, report)]
                 )
                 self.assertEqual(coverage[0].verified, ())
 
@@ -1047,7 +1065,7 @@ class RepositoryCoverageTest(FakeCheckTest):
         self.assertTrue(result.passed)
         self.assertFalse(FullResult(result.scenarios, (), ()).passed)
         partial = RepositoryCoverage(
-            *PINS[0], RuntimeContract.NONE, (Scenario.SIBLING,)
+            *PINS[0], RuntimeContract.NONE, (Scenario.EXISTING,)
         )
         self.assertFalse(
             FullResult(result.scenarios, (), (partial, result.coverage[1])).passed
@@ -1058,22 +1076,22 @@ class RepositoryCoverageTest(FakeCheckTest):
     ) -> None:
         expected = {
             SmokeOutcome.NOT_REQUESTED: (
-                "checkout-only: verified in sibling and remote; no runtime "
+                "checkout-only: verified in existing and remote; no runtime "
                 "coverage, because the Core smoke was not requested"
             ),
             SmokeOutcome.PASSED: (
-                "runtime: verified in sibling and remote; the Core smoke passed"
+                "runtime: verified in existing and remote; the Core smoke passed"
             ),
             SmokeOutcome.FAILED: (
-                "checkout-only: verified in sibling and remote; no runtime "
+                "checkout-only: verified in existing and remote; no runtime "
                 "coverage, because the Core smoke failed"
             ),
             SmokeOutcome.UNAVAILABLE: (
-                "checkout-only: verified in sibling and remote; no runtime "
+                "checkout-only: verified in existing and remote; no runtime "
                 "coverage, because the Core smoke was unavailable"
             ),
             SmokeOutcome.REJECTED: (
-                "checkout-only: verified in sibling and remote; no runtime "
+                "checkout-only: verified in existing and remote; no runtime "
                 "coverage, because the evidence of the Core smoke was rejected"
             ),
         }
@@ -1141,7 +1159,7 @@ class CheckCommandTest(unittest.TestCase):
     def test_smoke_command_writes_into_the_core_smoke_directory(self) -> None:
         with mock.patch.object(sys, "flags", SimpleNamespace(dont_write_bytecode=True)):
             command = smoke_command(
-                Scenario.SIBLING,
+                Scenario.EXISTING,
                 Path("host"),
                 Path("out"),
                 Transport.SSH,
@@ -1154,7 +1172,7 @@ class CheckCommandTest(unittest.TestCase):
                 sys.executable,
                 "-B",
                 str(full_integration.SMOKE_SCRIPT),
-                "sibling",
+                "existing",
                 "--root",
                 "host",
                 "--transport",
@@ -1231,15 +1249,15 @@ class RunSmokeTest(FakeCheckTest):
         self.assertEqual(last[last.index("--cmake") + 1], str(cmake))
 
     def test_smoke_runs_after_failed_scenarios(self) -> None:
-        self.behave(sibling=failed(Scenario.SIBLING), remote=(0, None))
-        result = self.run_all(core_smoke=Scenario.SIBLING)
+        self.behave(existing=failed(Scenario.EXISTING), remote=(0, None))
+        result = self.run_all(core_smoke=Scenario.EXISTING)
         self.assertFalse(result.passed)
         self.assertEqual(len(self.calls()), 3)
         self.assertIs(result.smoke_outcome, SmokeOutcome.REJECTED)
         assert result.smoke is not None
         # The fake smoke reports the remote scenario.
         self.assertIn(
-            "records the 'remote' scenario, not 'sibling'", result.smoke.problems
+            "records the 'remote' scenario, not 'existing'", result.smoke.problems
         )
 
     def test_unsuccessful_smoke_fails_the_run_without_runtime_coverage(self) -> None:
@@ -1249,7 +1267,7 @@ class RunSmokeTest(FakeCheckTest):
         ):
             with self.subTest(status=status):
                 self.behave(
-                    sibling=passed(Scenario.SIBLING),
+                    existing=passed(Scenario.EXISTING),
                     remote=passed(Scenario.REMOTE),
                     smoke=smoke(status),
                 )
@@ -1305,7 +1323,7 @@ class RunSmokeTest(FakeCheckTest):
 
     def test_smoke_of_another_workspace_revision_is_stale(self) -> None:
         self.behave(
-            sibling=passed(Scenario.SIBLING),
+            existing=passed(Scenario.EXISTING),
             remote=passed(Scenario.REMOTE),
             smoke=smoke(workspace_revision=OTHER_REVISION),
         )
@@ -1334,19 +1352,19 @@ class SmokeProblemsTest(unittest.TestCase):
     def test_other_formats_and_versions_are_rejected(self) -> None:
         for change in (
             {"schema": "opentlv-integration-provenance"},
-            {"schema_version": 2},
+            {"schema_version": 1},
             {"schema_version": True},
-            {"schema_version": "1"},
+            {"schema_version": "2"},
         ):
             with self.subTest(change=change):
                 report = {**make_smoke_report(), **change}
                 self.assertEqual(
                     self.problems(report),
-                    ["is not an opentlv-core-smoke report of version 1"],
+                    ["is not an opentlv-core-smoke report of version 2"],
                 )
         self.assertEqual(
             self.problems(make_report("remote"), status=0),
-            ["is not an opentlv-core-smoke report of version 1"],
+            ["is not an opentlv-core-smoke report of version 2"],
         )
 
     def test_malformed_reports_are_rejected(self) -> None:
@@ -1403,8 +1421,8 @@ class SmokeProblemsTest(unittest.TestCase):
 
     def test_report_of_another_scenario_is_rejected(self) -> None:
         self.assertEqual(
-            self.problems(make_smoke_report("sibling")),
-            ["records the 'sibling' scenario, not 'remote'"],
+            self.problems(make_smoke_report("existing")),
+            ["records the 'existing' scenario, not 'remote'"],
         )
 
     def test_unknown_status_is_rejected(self) -> None:
@@ -1521,16 +1539,15 @@ class SmokeProblemsTest(unittest.TestCase):
             for status in ("passed", "failed", "unavailable"):
                 with self.subTest(pin=pin, status=status):
                     self.assertIn(
-                        "expects another Core repository or revision than "
-                        "integration.toml",
+                        "expects another Core repository or revision than the Gitlinks",
                         self.problems(make_smoke_report(status=status, pin=pin)),
                     )
 
-    def test_manifest_without_core_accepts_no_core_checkout(self) -> None:
+    def test_gitlinks_without_core_accepts_no_core_checkout(self) -> None:
         self.assertEqual(
             self.problems(make_smoke_report(status="failed"), pins=PINS[:1]),
             [
-                "builds github.com/OpenTLV/opentlv, but integration.toml pins no "
+                "builds github.com/OpenTLV/opentlv, but the Gitlinks pin no "
                 "github.com/OpenTLV/opentlv"
             ],
         )
@@ -1595,7 +1612,7 @@ class CompareSmokeTest(unittest.TestCase):
 
     def test_rejected_evidence_is_not_compared(self) -> None:
         scenarios = [
-            self.scenario(Scenario.SIBLING, OTHER_REVISION, "bad"),
+            self.scenario(Scenario.EXISTING, OTHER_REVISION, "bad"),
             self.scenario(Scenario.REMOTE, OTHER_REVISION, "bad"),
         ]
         self.assertEqual(

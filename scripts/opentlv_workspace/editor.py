@@ -1,10 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Marek Cingel
 # SPDX-License-Identifier: MIT
 
-"""Check that the multi-root VS Code workspace matches the inventory.
+"""Check that the multi-root VS Code workspace matches the submodules.
 
 The required roots are defined in the "Editor workspace" section of
-docs/inventory.md.
+docs/layout.md.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from collections.abc import Sequence
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from opentlv_workspace.diagnostics import Diagnostic
-from opentlv_workspace.inventory import Report, Repository, read_text
+from opentlv_workspace.submodules import Report, Repository
 
 WORKSPACE_FILE = "opentlv.code-workspace"
 HOST_ROOT_NAME = "opentlv-workspace"
@@ -25,12 +25,10 @@ Folder = dict[str, str]
 
 
 def expected_folders(repositories: Sequence[Repository]) -> list[Folder]:
-    """Return the ``folders`` array that the inventory requires."""
+    """Return the ``folders`` array that the submodules require."""
     folders = [{"name": HOST_ROOT_NAME, "path": HOST_ROOT_PATH}]
     for repository in repositories:
-        folders.append(
-            {"name": repository.directory, "path": f"../{repository.directory}"}
-        )
+        folders.append({"name": repository.directory, "path": repository.path})
     return sorted(folders, key=lambda folder: folder["name"].casefold())
 
 
@@ -44,10 +42,10 @@ def check_editor_workspace(
 
     The file structure is always checked. The roots are compared with
     ``repositories`` only when it is not ``None``; pass ``None`` when the
-    inventory is invalid, because the expected roots are then unknown.
+    submodules are invalid, because the expected roots are then unknown.
     """
     source = str(path) if source is None else source
-    text, message = read_text(path, "workspace file")
+    text, message = _read_text(path)
     if text is not None:
         try:
             data = json.loads(text, object_pairs_hook=_reject_duplicate_keys)
@@ -179,9 +177,24 @@ def _extra_root_message(path: str, expected_by_path: dict[str, Folder]) -> str:
     if PurePosixPath(path).is_absolute() or PureWindowsPath(path).anchor:
         return (
             "uses an absolute path; roots use paths relative to the workspace "
-            "file, such as '../<directory>'"
+            "file, such as 'repos/<name>'"
         )
-    return "is not in the inventory; add an inventory entry first, or remove the root"
+    return "is not a managed submodule; add the submodule first, or remove the root"
+
+
+def _read_text(path: Path) -> tuple[str | None, str]:
+    """Return the UTF-8 text of the workspace file, or ``None`` and why not."""
+    try:
+        return path.read_bytes().decode("utf-8"), ""
+    except FileNotFoundError:
+        return (
+            None,
+            "file not found; the workspace file must exist at the repository root",
+        )
+    except OSError as error:
+        return None, f"cannot read the file: {error.strerror or error}"
+    except UnicodeDecodeError as error:
+        return None, f"not valid UTF-8 at byte {error.start}; save the file as UTF-8"
 
 
 class _DuplicateKeyError(ValueError):

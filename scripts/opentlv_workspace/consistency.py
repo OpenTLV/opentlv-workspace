@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Marek Cingel
 # SPDX-License-Identifier: MIT
 
-"""Check the inventory, editor workspace, and manifest of a host checkout."""
+"""Check the submodule layout and the editor workspace of a workspace checkout."""
 
 from __future__ import annotations
 
@@ -9,22 +9,23 @@ from pathlib import Path
 
 from opentlv_workspace.diagnostics import Diagnostic
 from opentlv_workspace.editor import WORKSPACE_FILE, check_editor_workspace
-from opentlv_workspace.inventory import INVENTORY_FILE, read_inventory
-from opentlv_workspace.manifest import MANIFEST_FILE, read_manifest
+from opentlv_workspace.submodules import read_submodules
 
 
-def check_workspace(root: Path) -> list[Diagnostic]:
-    """Check the inventory, editor workspace, and manifest in the host ``root``.
+def check_workspace(
+    root: Path, git: Path, *, revision: str | None = None
+) -> list[Diagnostic]:
+    """Check ``.gitmodules``, the Gitlinks, and the editor workspace of ``root``.
 
-    Only files inside ``root`` are read. Managed sibling checkouts do not
-    need to exist, and no network access is used.
+    The submodules are read from the index, or from the commit ``revision``
+    if it is given; see :func:`opentlv_workspace.submodules.read_submodules`.
+    The editor workspace file is read from the work tree. Submodules do not
+    need to be initialized, and no network access is used.
     """
     root = root.resolve()
-    inventory = read_inventory(
-        root / INVENTORY_FILE, source=INVENTORY_FILE, host_directory=root.name
-    )
-    repositories = inventory.repositories if inventory.valid else None
-    diagnostics = list(inventory.diagnostics)
+    submodules = read_submodules(root, git, revision=revision)
+    repositories = submodules.repositories if submodules.valid else None
+    diagnostics = list(submodules.diagnostics)
     diagnostics.extend(
         check_editor_workspace(
             root / WORKSPACE_FILE, repositories, source=WORKSPACE_FILE
@@ -35,17 +36,7 @@ def check_workspace(root: Path) -> list[Diagnostic]:
             Diagnostic(
                 WORKSPACE_FILE,
                 None,
-                "roots not compared with the inventory until the inventory is valid",
-            )
-        )
-    manifest = read_manifest(root / MANIFEST_FILE, repositories, source=MANIFEST_FILE)
-    diagnostics.extend(manifest.diagnostics)
-    if repositories is None:
-        diagnostics.append(
-            Diagnostic(
-                MANIFEST_FILE,
-                None,
-                "pins not compared with the inventory until the inventory is valid",
+                "roots not compared with the submodules until they are valid",
             )
         )
     return diagnostics

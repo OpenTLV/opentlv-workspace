@@ -2,23 +2,23 @@
   "folders": [
     {
       "name": ".github",
-      "path": "../.github"
+      "path": "repos/.github"
     },
     {
       "name": "opentlv",
-      "path": "../opentlv"
+      "path": "repos/opentlv"
     },
     {
       "name": "opentlv-corpus",
-      "path": "../opentlv-corpus"
+      "path": "repos/opentlv-corpus"
     },
     {
       "name": "opentlv-probe",
-      "path": "../opentlv-probe"
+      "path": "repos/opentlv-probe"
     },
     {
       "name": "opentlv-testlab",
-      "path": "../opentlv-testlab"
+      "path": "repos/opentlv-testlab"
     },
     {
       "name": "opentlv-workspace",

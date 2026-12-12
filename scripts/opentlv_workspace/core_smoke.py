@@ -44,7 +44,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
-from opentlv_workspace.bootstrap import HOST_SOURCE, Target
+from opentlv_workspace.checkouts import HOST_SOURCE, Target
 from opentlv_workspace.diagnostics import Diagnostic
 from opentlv_workspace.git import Git, GitError, discover_git, search_executable
 from opentlv_workspace.provenance import (
@@ -66,12 +66,12 @@ from opentlv_workspace.selection import (
     plan_integration,
     remote_checkouts,
     remove_tree,
-    select_siblings,
+    select_existing,
 )
 from opentlv_workspace.verification import Outcome, verify
 
 SCHEMA = "opentlv-core-smoke"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 # The repository whose pinned commit the smoke builds.
 CORE_IDENTITY = "github.com/OpenTLV/opentlv"
@@ -584,8 +584,7 @@ def collect_smoke(
             Diagnostic(
                 SMOKE_SOURCE,
                 None,
-                f"the manifest pins no {CORE_IDENTITY}, so the smoke has no "
-                f"Core source",
+                f"the Gitlinks pin no {CORE_IDENTITY}, so the smoke has no Core source",
             )
         )
     evidence = SmokeEvidence(
@@ -608,8 +607,8 @@ def collect_smoke(
         return replace(evidence, diagnostics=tuple(diagnostics))
 
     core_plan = replace(plan, components=(component,))
-    if scenario is Scenario.SIBLING:
-        selection = select_siblings(core_plan)
+    if scenario is Scenario.EXISTING:
+        selection = select_existing(core_plan)
         return _smoke_checkout(
             evidence,
             selection.checkouts[0],

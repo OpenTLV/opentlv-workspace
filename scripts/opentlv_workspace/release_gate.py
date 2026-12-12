@@ -7,7 +7,7 @@ The release gate is the read-only validation stage of the release workflow,
 as described in the "Release gate" section of docs/ci.md. It accepts a
 candidate only if one dispatch of that workflow on ``main`` ran Full
 integration of exactly the candidate commit twice, with the Core smoke in
-the remote and in the sibling scenario, on every platform, and every
+the remote and in the existing scenario, on every platform, and every
 result agrees:
 
 - the workflow run: its repository, workflow file, event, branch, and
@@ -53,9 +53,9 @@ from opentlv_workspace.full_integration import (
     smoke_problems,
 )
 from opentlv_workspace.full_report import REPORT_NAME
-from opentlv_workspace.inventory import HOST_IDENTITY
 from opentlv_workspace.selection import Scenario
 from opentlv_workspace.snapshot import SnapshotResult, generate_snapshot, read_evidence
+from opentlv_workspace.submodules import HOST_IDENTITY
 
 # The workflow run that may stand for a release candidate.
 REPOSITORY = HOST_IDENTITY.split("/", 1)[1]
@@ -69,7 +69,7 @@ AGGREGATE_JOB = "full-integration"
 
 # Full integration runs once for each scenario of the Core smoke, in this
 # order. Each run checks both checkout scenarios.
-SMOKE_SCENARIOS = (Scenario.REMOTE, Scenario.SIBLING)
+SMOKE_SCENARIOS = (Scenario.REMOTE, Scenario.EXISTING)
 
 ARTIFACT_PREFIX = "full-integration-"
 

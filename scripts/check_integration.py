@@ -4,13 +4,13 @@
 """Verify the pinned integration checkouts and write a provenance report.
 
 Finds the host checkout from the location of this script, resolves the
-integration plan from the inventory and the manifest, records the
+integration plan from .gitmodules and the Gitlinks of HEAD, records the
 workspace revision, and selects and verifies the checkout of every pinned
 repository in the chosen scenario, as described in the "Checkout
 scenarios" section of docs/integration.md:
 
-- sibling: the existing checkouts next to the host checkout, which are
-  only inspected and never changed.
+- existing: the initialized submodule checkouts under repos/, which are
+  only inspected and never changed or initialized.
 - remote: fresh checkouts of the pinned commits in a temporary directory,
   which is removed before the script exits.
 
@@ -59,7 +59,7 @@ def main(argv: list[str] | None = None) -> int:
         "scenario",
         choices=[scenario.value for scenario in Scenario],
         help=(
-            "sibling: verify the existing checkouts next to the host checkout; "
+            "existing: verify the initialized submodule checkouts under repos/; "
             "remote: check out the pinned commits into a temporary directory"
         ),
     )

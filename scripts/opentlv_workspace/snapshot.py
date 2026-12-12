@@ -4,14 +4,14 @@
 """Generate and verify the release snapshot of a Workspace candidate.
 
 A release snapshot binds one Workspace candidate commit to the reviewed
-pins of its ``integration.toml`` and to the passed Full integration
+pins of its Gitlinks and to the passed Full integration
 evidence of that commit, as defined in the "Release snapshot" section of
 docs/integration.md. It records:
 
 - the candidate: the host repository and the commit at ``HEAD`` of a clean
   candidate checkout;
-- one entry per pin, in inventory order, as the candidate's inventory and
-  manifest define it;
+- one entry per pin, in .gitmodules order, as the ``.gitmodules`` and
+  Gitlinks of the candidate commit define it;
 - one entry per aggregated Full integration report, with the SHA-256
   digest of its bytes, its platform and options, the outcome of each run,
   and the coverage of each pinned repository.
@@ -39,7 +39,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from opentlv_workspace.bootstrap import HOST_SOURCE
+from opentlv_workspace.checkouts import HOST_SOURCE
 from opentlv_workspace.coverage import RuntimeContract, runtime_contract
 from opentlv_workspace.diagnostics import Diagnostic
 from opentlv_workspace.full_integration import (
@@ -56,13 +56,13 @@ from opentlv_workspace.full_report import SCHEMA as FULL_SCHEMA
 from opentlv_workspace.full_report import SCHEMA_VERSION as FULL_SCHEMA_VERSION
 from opentlv_workspace.full_report import SMOKE_RUN, Scope
 from opentlv_workspace.git import GitError, discover_git, query_git
-from opentlv_workspace.inventory import HOST_IDENTITY
 from opentlv_workspace.provenance import RunStatus, inspect_workspace, render_report
 from opentlv_workspace.remotes import Transport
 from opentlv_workspace.selection import Scenario
+from opentlv_workspace.submodules import HOST_IDENTITY
 
 SCHEMA = "opentlv-workspace-release-snapshot"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 # The default snapshot, relative to the host checkout.
 SNAPSHOT_PATH = Path("build") / "release" / "snapshot.json"
@@ -133,7 +133,7 @@ def generate_snapshot(
 
     The checkout must be the clean root of a Git work tree, as for a
     provenance report, and its ``HEAD`` must be ``revision`` if it is
-    given. Its inventory and manifest must be valid. Each path of
+    given. Its submodules must be valid. Each path of
     ``evidence`` must be a passed aggregated Full integration report of
     exactly that revision and those pins, and no two may come from the
     same file or platform. ``output``, where the caller will write the

@@ -19,8 +19,9 @@ installs them; see [repository layout](layout.md).
 - [Git](https://git-scm.com/).
 - A supported CPython release with `pip` and `venv`. The minimum is
   CPython 3.11; see [Python support](layout.md#python-support).
-- Network access to GitHub to clone, and to PyPI to install the pinned
-  contributor tools. The checks themselves run offline.
+- Network access to GitHub to clone and to initialize the submodules, and
+  to PyPI to install the pinned contributor tools. The checks themselves run
+  offline.
 
 On Windows, the `python` command can be an alias that opens the Microsoft
 Store. Use the `py` launcher described in [Using Python on Windows] if
@@ -30,7 +31,9 @@ as `python3.11-venv`.
 
 ## Set up a clean checkout
 
-Clone the repository and check the interpreter:
+Clone the repository and check the interpreter. The local checks need
+only the host checkout, so the submodules can be
+[initialized later](#set-up-the-submodules):
 
 ```sh
 git clone https://github.com/OpenTLV/opentlv-workspace.git
@@ -88,14 +91,14 @@ repository does not contain yet, such as symbolic links, report
 - To run one check, pass its hook ID, for example
   `pre-commit run reuse --all-files`.
 
-The checks include the [inventory validation](inventory.md#validation) but
-not the workspace tests, which take several minutes. Run the tests
-explicitly before opening a pull request. Both commands use only the
-standard library and also run without the virtual environment:
+The checks include the [layout validation](layout.md#validation) but not
+the workspace tests, which take several minutes. Run the tests explicitly
+before opening a pull request. Both commands use only the standard library
+and also run without the virtual environment:
 
 ```sh
 python scripts/run_tests.py
-python scripts/check_inventory.py
+python scripts/check_layout.py
 ```
 
 The tests create every Git repository in a temporary directory, ignore your
@@ -116,37 +119,58 @@ its configuration. Before opening a pull request, also run
 introduces.
 
 On a pull request, the `PR` workflow runs the same pre-commit checks, and
-the `Tests` workflow runs the inventory check and the tests on Windows,
+the `Tests` workflow runs the layout check and the tests on Windows,
 Linux, and macOS with every supported Python version. The same matrix
 checks each push to `main` and can be run on demand.
 See [continuous integration](ci.md). Record the checks you ran locally and
 their results in the pull request, separately from the CI results.
 
-## Set up the managed checkouts
+## Set up the submodules
 
-The local checks need only the host checkout. To work on the workspace
-together with the managed repositories, clone each one next to the host.
-The [managed repository inventory](inventory.md) lists them in
-`repositories.toml`, and the [workspace layout](layout.md#workspace-layout)
-shows where they go.
-
-From the host checkout, run:
+Each managed repository is a Git submodule under `repos/`, pinned to its
+reviewed commit; see [submodule layout](layout.md#submodule-layout). To
+work on the workspace together with the managed repositories, initialize
+the submodules from the host checkout:
 
 ```sh
-python scripts/bootstrap.py
+git submodule update --init
 ```
 
-The script clones every managed repository whose checkout is missing, over
-HTTPS by default; pass `--transport ssh` to use SSH remotes. It skips
-checkouts that are already valid and never changes or removes an existing
-path. Run it again after fixing a reported problem, and pass `--dry-run`
-to see what it would do without cloning.
+Git clones each repository from the canonical HTTPS URL in `.gitmodules`
+and checks out the pinned commit with a detached `HEAD`. To clone over SSH
+instead, rewrite the URLs in your personal Git configuration before you
+initialize, never in `.gitmodules`:
 
-The script needs Git and the Python standard library only. Each managed
-repository has its own contributor setup, which the workspace does not
-install. The [bootstrap guide](bootstrap.md) covers the prerequisites,
-options, output, safety guarantees, recovery from conflicts and failed
-clones, and cloning by hand.
+```sh
+git config --global url."git@github.com:".insteadOf "https://github.com/"
+```
+
+To initialize only some submodules, name their paths, for example
+`git submodule update --init -- repos/opentlv`. The workspace needs no
+nested submodules, so `--recursive` is not needed. Each managed repository
+has its own contributor setup, which the workspace does not install.
+
+### Work in a submodule
+
+A submodule checkout is an ordinary Git repository with its own branches
+and remotes. To work on a component, create a branch inside
+`repos/<name>` and push it to that repository, following its own
+contribution rules. The host does not show the change: `.gitmodules` sets
+`ignore = all`, so `git status` of the host stays clean while a submodule
+is on another commit or has local changes. See
+[why `ignore = all`](layout.md#why-ignore--all).
+
+- `git submodule status` lists each submodule with its checked-out commit
+  and marks one that is not at its Gitlink with `+`.
+- `git submodule update -- repos/<name>` returns a submodule to its pinned
+  commit with a detached `HEAD`. Like `git checkout`, it keeps uncommitted
+  changes, or refuses if they conflict with the pinned commit.
+- Changing a pin is a reviewed change of the host. Stage it with
+  `git add --force -- repos/<name>` and follow
+  [reviewing and changing pins](integration.md#reviewing-and-changing-pins).
+- After pulling a host commit that changes a pin, run
+  `git submodule update` to move the initialized submodules to the new
+  pins.
 
 ## Open the editor workspace
 
@@ -158,9 +182,9 @@ the host checkout with:
 code opentlv.code-workspace
 ```
 
-The window shows the host and one root per inventory entry. A root whose
-checkout is missing appears as a missing folder, and the other roots still
-work, so the file is usable with only the host checked out.
+The window shows the host and one root per submodule. The root of a
+submodule that is not initialized appears as an empty folder, and the other
+roots still work, so the file is usable with only the host checked out.
 
 - Each root is a separate Git repository. Commit a change in the repository
   that owns the file; see [ownership](layout.md#ownership). The workspace
@@ -183,9 +207,9 @@ work, so the file is usable with only the host checked out.
 4. Add notable changes to the `Unreleased` section of the
    [changelog](../CHANGELOG.md). Write each entry as a single line, prepend
    it to its category, and end it with the issue number, for example `(#16)`.
-5. To add, change, or remove a managed repository, follow
-   [changing the inventory](inventory.md#changing-the-inventory). It also
-   updates the editor workspace.
+5. To add or remove a managed repository, follow
+   [changing the managed repositories](layout.md#changing-the-managed-repositories).
+   It also updates the editor workspace.
 6. Run the [local checks](#run-the-local-checks), sign your commits, and
    open a pull request that follows the shared template. The
    [governance record](governance.md#merging-to-main) describes how changes
@@ -195,10 +219,9 @@ work, so the file is usable with only the host checked out.
 
 | Document | Covers |
 | --- | --- |
-| [Repository layout and Python support](layout.md) | Where files belong, the sibling checkout layout and its ownership, supported Python versions, and the runtime and contributor dependency contracts |
-| [Bootstrapping the workspace](bootstrap.md) | Cloning the managed repositories with `scripts/bootstrap.py`, HTTPS or SSH, safety guarantees, and recovery from conflicts and failed clones |
-| [Managed repository inventory](inventory.md) | The authoritative list of managed repositories, its format, and how to change it |
-| [Integration manifest](integration.md) | The reviewed revision pinned for each managed repository, the validation rules, the workspace revision, the checkout scenarios and verification, provenance reports from `scripts/check_integration.py`, full integration of both scenarios with `scripts/run_full_integration.py`, the coverage it gives each repository, and its aggregated report, the Core smoke with `scripts/run_core_smoke.py`, pinned sibling checkouts with `scripts/checkout_pinned_siblings.py`, how to reproduce full integration locally and in CI, the release snapshot of `scripts/release_snapshot.py`, and how pins are reviewed and changed |
+| [Repository layout and Python support](layout.md) | Where files belong, the submodule layout and its validation with `scripts/check_layout.py`, repository identity, the editor workspace, ownership, how to change the managed repositories, supported Python versions, and the runtime and contributor dependency contracts |
+| [Pinned integration](integration.md) | The pinned revisions, the workspace revision, the existing and remote checkout scenarios and their verification, provenance reports from `scripts/check_integration.py`, full integration of both scenarios with `scripts/run_full_integration.py`, the coverage it gives each repository, and its aggregated report, the Core smoke with `scripts/run_core_smoke.py`, how to reproduce full integration locally and in CI, the release snapshot of `scripts/release_snapshot.py`, and how pins are reviewed and changed |
+| [Migrating from 0.1 to 0.2](migration-0.2.md) | Moving a 0.1 sibling workspace to the submodule layout |
 | [Workspace testing](testing.md) | Running the tests, test layout, fixture conventions, coverage expectations, integration test ownership, platform assumptions, expected skips, and validated platforms |
 | [Contributor tooling](tooling.md) | Pinned tools, every pre-commit hook, CI commands, and how to update the pins |
 | [Continuous integration](ci.md) | The PR, Tests, Workflow analyzers, Full integration, and Release workflows, the release gate of `scripts/release_gate.py`, their check names, failure propagation, security controls, analyzer and action pins, and suppression rules |

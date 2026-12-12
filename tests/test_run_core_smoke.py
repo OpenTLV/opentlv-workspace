@@ -87,10 +87,10 @@ class RunCoreSmokeScriptTest(unittest.TestCase):
         self.assertEqual(os.listdir(self.temporary), [])
         return result, report
 
-    def test_passing_sibling_smoke_exits_zero(self) -> None:
-        self.workspace.make_siblings()
+    def test_passing_existing_smoke_exits_zero(self) -> None:
+        self.workspace.init_submodules()
         before = snapshot(self.workspace.parent)
-        result, report = self.smoke("sibling", "--cmake", str(self.cmake))
+        result, report = self.smoke("existing", "--cmake", str(self.cmake))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, "")
         self.assertEqual(snapshot(self.workspace.parent), before)
@@ -111,21 +111,21 @@ class RunCoreSmokeScriptTest(unittest.TestCase):
         self.assertIn(", removed", result.stdout)
 
     def test_missing_cmake_exits_three_without_runtime_coverage(self) -> None:
-        self.workspace.make_siblings()
+        self.workspace.init_submodules()
         # Git is passed explicitly, and PATH holds no CMake.
         empty = self.base / "empty"
         empty.mkdir()
         os.environ["PATH"] = str(empty)
-        result, report = self.smoke("sibling", "--git", str(SYSTEM_GIT))
+        result, report = self.smoke("existing", "--git", str(SYSTEM_GIT))
         self.assertEqual(result.returncode, 3, result.stderr)
         self.assertEqual(report["status"], "unavailable")
         self.assertRegex(result.stderr, r"error: cmake: cmake(\.exe)? not found")
         self.assertIn("Core smoke unavailable", result.stderr)
 
     def test_failed_step_exits_one_and_prints_the_log(self) -> None:
-        self.workspace.make_siblings()
+        self.workspace.init_submodules()
         os.environ["FAKE_SMOKE_FAIL"] = "install"
-        result, report = self.smoke("sibling", "--cmake", str(self.cmake))
+        result, report = self.smoke("existing", "--cmake", str(self.cmake))
         self.assertEqual(result.returncode, 1)
         self.assertEqual(report["status"], "failed")
         self.assertIn(
@@ -137,18 +137,18 @@ class RunCoreSmokeScriptTest(unittest.TestCase):
         self.assertIn("  fake install failure", result.stderr)
         self.assertIn("  examples-configure: not-run", result.stdout)
 
-    def test_missing_sibling_exits_one(self) -> None:
-        result, report = self.smoke("sibling", "--cmake", str(self.cmake))
+    def test_uninitialized_core_submodule_exits_one(self) -> None:
+        result, report = self.smoke("existing", "--cmake", str(self.cmake))
         self.assertEqual(result.returncode, 1)
         self.assertEqual(report["repository"]["status"], "failed")
-        self.assertIn("is missing; the sibling scenario", result.stderr)
+        self.assertIn("is not initialized; the existing scenario", result.stderr)
 
     def test_report_that_cannot_be_written_exits_one(self) -> None:
-        self.workspace.make_siblings()
+        self.workspace.init_submodules()
         self.output.mkdir()
         (self.output / "report.json").mkdir()
         result = self.run_script(
-            "sibling",
+            "existing",
             "--root",
             str(self.host),
             "--output",
@@ -160,20 +160,20 @@ class RunCoreSmokeScriptTest(unittest.TestCase):
         self.assertIn("the report cannot be written", result.stderr)
 
     def test_usage_errors_exit_two(self) -> None:
-        for args in (("unknown",), ("sibling", "--root", str(self.base / "missing"))):
+        for args in (("unknown",), ("existing", "--root", str(self.base / "missing"))):
             with self.subTest(args=args):
                 result = self.run_script(*args)
                 self.assertEqual(result.returncode, 2)
                 self.assertFalse(self.output.exists())
 
     def test_default_output_is_ignored_by_the_host(self) -> None:
-        self.workspace.make_siblings()
+        self.workspace.init_submodules()
         write_text(self.base / "unused.txt", "x\n")
         result = self.run_script(
-            "sibling", "--root", str(self.host), "--cmake", str(self.cmake)
+            "existing", "--root", str(self.host), "--cmake", str(self.cmake)
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        report = self.host / "build" / "integration" / "core-smoke" / "sibling"
+        report = self.host / "build" / "integration" / "core-smoke" / "existing"
         self.assertTrue((report / "report.json").is_file())
         self.assertTrue((report / "logs" / "configure.log").is_file())
 

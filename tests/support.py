@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Marek Cingel
 # SPDX-License-Identifier: MIT
 
-"""Helpers that build inventories and host checkouts in temporary directories."""
+"""Helpers that build submodule layouts and host checkouts in temporary directories."""
 
 from __future__ import annotations
 
@@ -56,42 +56,9 @@ VALID_ENTRIES: tuple[Mapping[str, str], ...] = (
 )
 
 
-# Pins for VALID_ENTRIES, in the same order. The revisions are synthetic and
-# name no real commit; validation does not look them up.
-VALID_PINS: tuple[Mapping[str, str], ...] = (
-    {
-        "host": "github.com",
-        "owner": "OpenTLV",
-        "name": ".github",
-        "revision": "1" * 40,
-    },
-    {
-        "host": "github.com",
-        "owner": "OpenTLV",
-        "name": "opentlv",
-        "revision": "2" * 40,
-    },
-)
-
-
-def pin(**overrides: object) -> dict[str, object]:
-    """Return a valid pin with selected fields replaced."""
-    value: dict[str, object] = {
-        "host": "github.com",
-        "owner": "OpenTLV",
-        "name": "example",
-        "revision": "0123456789abcdef0123456789abcdef01234567",
-    }
-    value.update(overrides)
-    return value
-
-
-def pins_for(entries: Iterable[Mapping[str, str]]) -> list[dict[str, object]]:
-    """Return one valid pin for each inventory entry, in the same order."""
-    return [
-        pin(host=item["host"], owner=item["owner"], name=item["name"])
-        for item in entries
-    ]
+# Gitlink revisions for VALID_ENTRIES, in the same order. They are synthetic
+# and name no real commit; validation does not look them up.
+VALID_REVISIONS: tuple[str, ...] = ("1" * 40, "2" * 40)
 
 
 def entry(**overrides: object) -> dict[str, object]:
@@ -106,26 +73,33 @@ def entry(**overrides: object) -> dict[str, object]:
     return value
 
 
-def inventory_text(entries: Iterable[Mapping[str, str]], *, version: int = 1) -> str:
-    """Render an inventory with string fields in the documented layout."""
-    lines = [f"version = {version}"]
+def submodule_path(item: Mapping[str, str]) -> str:
+    """Return the submodule path of ``item``, such as ``repos/opentlv``."""
+    return f"repos/{item['directory']}"
+
+
+def gitmodules_text(entries: Iterable[Mapping[str, str]]) -> str:
+    """Render the ``.gitmodules`` that declares ``entries`` as documented."""
+    lines: list[str] = []
     for item in entries:
-        lines.extend(["", "[[repositories]]"])
-        lines.extend(f"{key} = {json.dumps(value)}" for key, value in item.items())
+        path = submodule_path(item)
+        url = f"https://{item['host']}/{item['owner']}/{item['name']}.git"
+        lines.extend(
+            [
+                f'[submodule "{path}"]',
+                f"\tpath = {path}",
+                f"\turl = {url}",
+                "\tignore = all",
+            ]
+        )
     return "\n".join(lines) + "\n"
-
-
-def manifest_text(pins: Iterable[Mapping[str, str]], *, version: int = 1) -> str:
-    """Render an integration manifest with string fields in the documented layout."""
-    return inventory_text(pins, version=version)
 
 
 def workspace_text(entries: Iterable[Mapping[str, str]]) -> str:
     """Render the editor workspace that matches ``entries``."""
     folders = [{"name": "opentlv-workspace", "path": "."}]
     for item in entries:
-        directory = item["directory"]
-        folders.append({"name": directory, "path": f"../{directory}"})
+        folders.append({"name": item["directory"], "path": submodule_path(item)})
     folders.sort(key=lambda folder: folder["name"].casefold())
     return json.dumps({"folders": folders}, indent=2) + "\n"
 
@@ -362,23 +336,54 @@ def make_host(
     parent: Path,
     *,
     name: str = "opentlv-workspace",
-    inventory: str | None = None,
+    entries: Sequence[Mapping[str, str]] = VALID_ENTRIES,
+    revisions: Sequence[str] = VALID_REVISIONS,
+    gitmodules: str | None = None,
     workspace: str | None = None,
-    manifest: str | None = None,
+    gitlinks: Mapping[str, str] | None = None,
 ) -> Path:
-    """Create a host checkout with an inventory, editor workspace, and manifest."""
+    """Create a host checkout with ``.gitmodules``, Gitlinks, and an editor workspace.
+
+    The host is a new Git repository whose index holds ``.gitmodules``, the
+    editor workspace, and one Gitlink per entry at the revision in the same
+    position of ``revisions``. ``gitlinks`` maps paths to commits and
+    replaces those Gitlinks. Nothing is committed and no submodule is
+    initialized. Call :func:`isolate_git` first.
+    """
     root = parent / name
     root.mkdir(parents=True)
-    if inventory is None:
-        inventory = inventory_text(VALID_ENTRIES)
+    run_git("init", "--quiet", "--initial-branch=main", cwd=root)
+    if gitmodules is None:
+        gitmodules = gitmodules_text(entries)
     if workspace is None:
-        workspace = workspace_text(VALID_ENTRIES)
-    if manifest is None:
-        manifest = manifest_text(VALID_PINS)
-    write_text(root / "repositories.toml", inventory)
+        workspace = workspace_text(entries)
+    write_text(root / ".gitmodules", gitmodules)
     write_text(root / "opentlv.code-workspace", workspace)
-    write_text(root / "integration.toml", manifest)
+    run_git("add", ".gitmodules", "opentlv.code-workspace", cwd=root)
+    if gitlinks is None:
+        gitlinks = {
+            submodule_path(item): revision
+            for item, revision in zip(entries, revisions, strict=False)
+        }
+    set_gitlinks(root, gitlinks)
     return root
+
+
+def set_gitlinks(root: Path, gitlinks: Mapping[str, str]) -> None:
+    """Stage each path of ``gitlinks`` as a Gitlink to its commit in ``root``.
+
+    Each path gets an empty directory, as Git leaves an uninitialized
+    submodule, so that ``git add --all`` keeps the Gitlink.
+    """
+    for path, revision in gitlinks.items():
+        (root / path).mkdir(parents=True, exist_ok=True)
+        run_git(
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            f"160000,{revision},{path}",
+            cwd=root,
+        )
 
 
 def commit_all(path: Path, message: str) -> str:
@@ -399,14 +404,26 @@ def commit_all(path: Path, message: str) -> str:
     return run_git("rev-parse", "HEAD", cwd=path).strip()
 
 
+def break_submodules(root: Path) -> None:
+    """Commit a ``.gitmodules`` in ``root`` that the layout check rejects.
+
+    Its entries set ``ignore = dirty`` instead of ``ignore = all``, so no
+    pin can be resolved from the commit.
+    """
+    gitmodules = root / ".gitmodules"
+    text = gitmodules.read_text(encoding="utf-8")
+    write_text(gitmodules, text.replace("ignore = all", "ignore = dirty"))
+    commit_all(root, "Change the ignore setting")
+
+
 @dataclass(frozen=True)
 class PinnedWorkspace:
-    """A committed host checkout whose manifest pins fixture remotes.
+    """A committed host checkout whose Gitlinks pin fixture remotes.
 
-    ``revisions`` maps each repository name in the inventory to its
-    pinned commit, which the bare repository under ``remotes`` serves.
-    ``sources`` maps the names to the checkouts that the remotes were
-    cloned from.
+    ``revisions`` maps each repository name to its pinned commit, which the
+    bare repository under ``remotes`` serves. ``sources`` maps the names to
+    the checkouts that the remotes were cloned from. The submodules are not
+    initialized until :meth:`init_submodules` runs.
     """
 
     host: Path
@@ -419,32 +436,43 @@ class PinnedWorkspace:
     def parent(self) -> Path:
         return self.host.parent
 
-    def pin(self, revisions: Mapping[str, str]) -> None:
-        """Commit a host manifest with the pins changed to ``revisions``.
+    @property
+    def repos(self) -> Path:
+        """The directory of the submodule checkouts in the host."""
+        return self.host / "repos"
 
-        ``revisions`` maps repository names to the revisions to pin; the
-        other repositories keep their fixture commits.
+    def pin(self, revisions: Mapping[str, str]) -> None:
+        """Commit Gitlinks changed to ``revisions`` in the host.
+
+        ``revisions`` maps repository names to the commits to pin; the other
+        repositories keep their fixture commits. Initialized submodule
+        checkouts are not changed.
         """
-        write_text(
-            self.host / "integration.toml",
-            _pinned_manifest(self.entries, {**self.revisions, **revisions}),
+        by_name = {item["name"]: item for item in self.entries}
+        set_gitlinks(
+            self.host,
+            {submodule_path(by_name[name]): value for name, value in revisions.items()},
         )
         commit_all(self.host, "Change the pins")
 
-    def make_siblings(self) -> dict[str, Path]:
-        """Clone every pinned repository next to the host over SSH."""
-        paths = {}
-        for item in self.entries:
-            path = self.parent / item["directory"]
-            run_git(
-                "clone",
-                "--quiet",
-                f"git@{item['host']}:{item['owner']}/{item['name']}.git",
-                str(path),
-                cwd=self.parent,
-            )
-            paths[item["name"]] = path
-        return paths
+    def init_submodules(self) -> dict[str, Path]:
+        """Initialize every submodule at its Gitlink, as a contributor does.
+
+        The canonical HTTPS URLs reach the fixture remotes over SSH through
+        an ``insteadOf`` rewrite, as a contributor who uses SSH sets it up.
+        The rewrite applies to this command only, so HTTPS stays unserved.
+        """
+        run_git(
+            "-c",
+            "url.git@github.com:.insteadOf=https://github.com/",
+            "submodule",
+            "--quiet",
+            "update",
+            "--init",
+            "--checkout",
+            cwd=self.host,
+        )
+        return {item["name"]: self.repos / item["directory"] for item in self.entries}
 
 
 def make_pinned_workspace(
@@ -453,12 +481,12 @@ def make_pinned_workspace(
     name: str = "opentlv-workspace",
     entries: Sequence[Mapping[str, str]] = VALID_ENTRIES,
 ) -> PinnedWorkspace:
-    """Create remotes for the given inventory and a host that pins them.
+    """Create remotes for ``entries`` and a host whose Gitlinks pin them.
 
     The remotes are created under ``<base>/remotes`` and the host checkout
     at ``<base>/parent/<name>``, as one commit that ignores ``build/``. Call
-    :func:`isolate_git` with ``remotes=<base>/remotes`` first, so that SSH
-    remotes are served from the fixtures.
+    :func:`isolate_git` with ``remotes=<base>/remotes`` first, so that the
+    SSH remotes are served from the fixtures.
     """
     remotes = base / "remotes"
     sources: dict[str, Path] = {}
@@ -474,29 +502,12 @@ def make_pinned_workspace(
     host = make_host(
         base / "parent",
         name=name,
-        inventory=inventory_text(entries),
-        workspace=workspace_text(entries),
-        manifest=_pinned_manifest(entries, revisions),
+        entries=entries,
+        revisions=[revisions[item["name"]] for item in entries],
     )
     write_text(host / ".gitignore", "build/\n")
-    run_git("init", "--quiet", "--initial-branch=main", cwd=host)
     commit_all(host, "Add fixture workspace")
     return PinnedWorkspace(host, remotes, sources, revisions, entries)
-
-
-def _pinned_manifest(
-    entries: Sequence[Mapping[str, str]], revisions: Mapping[str, str]
-) -> str:
-    """Render a manifest that pins each inventory entry by name."""
-    return manifest_text(
-        [
-            {
-                **{key: item[key] for key in ("host", "owner", "name")},
-                "revision": revisions[item["name"]],
-            }
-            for item in entries
-        ]
-    )
 
 
 # The provenance report format of docs/integration.md, written out here
@@ -517,7 +528,7 @@ REPORT_KEYS = (
     "problems",
 )
 REPORT_SCHEMA = "opentlv-integration-provenance"
-REPORT_SCHEMA_VERSION = 1
+REPORT_SCHEMA_VERSION = 2
 WORKSPACE_KEYS = ("revision", "status", "checks", "problem")
 WORKSPACE_CHECKS = ("checkout", "revision", "hidden-changes", "clean-work-tree")
 REPOSITORY_KEYS = ("directory", "expected", "actual", "status", "checks", "problem")
@@ -559,8 +570,8 @@ def report_violations(report: object) -> list[str]:
         found.append(f"schema_version: {version!r} is not {REPORT_SCHEMA_VERSION}")
     if report["status"] not in ("passed", "failed"):
         found.append(f"status: {report['status']!r} is not passed or failed")
-    if report["scenario"] not in ("sibling", "remote"):
-        found.append(f"scenario: {report['scenario']!r} is not sibling or remote")
+    if report["scenario"] not in ("existing", "remote"):
+        found.append(f"scenario: {report['scenario']!r} is not existing or remote")
 
     problems = report["problems"]
     messages: list[tuple[object, object]] = []
@@ -733,7 +744,7 @@ SMOKE_KEYS = (
     "problems",
 )
 SMOKE_SCHEMA = "opentlv-core-smoke"
-SMOKE_SCHEMA_VERSION = 1
+SMOKE_SCHEMA_VERSION = 2
 SMOKE_TOOLCHAIN_KEYS = ("system", "machine", "cmake", "c_compiler", "cxx_compiler")
 SMOKE_STEPS = (
     "configure",
@@ -770,8 +781,8 @@ def smoke_report_violations(report: object) -> list[str]:
     status = report["status"]
     if status not in ("passed", "failed", "unavailable"):
         found.append(f"status: {status!r} is not a documented status")
-    if report["scenario"] not in ("sibling", "remote"):
-        found.append(f"scenario: {report['scenario']!r} is not sibling or remote")
+    if report["scenario"] not in ("existing", "remote"):
+        found.append(f"scenario: {report['scenario']!r} is not existing or remote")
 
     problems = report["problems"]
     messages: list[tuple[object, object]] = []
@@ -906,11 +917,11 @@ FULL_KEYS = (
     "problems",
 )
 FULL_SCHEMA = "opentlv-full-integration"
-FULL_SCHEMA_VERSION = 1
+FULL_SCHEMA_VERSION = 2
 FULL_OPTIONS_KEYS = ("transport", "core_smoke")
 FULL_PLATFORM_KEYS = ("system", "machine", "python")
 FULL_RUN_KEYS = ("name", "scope", "scenario", "outcome", "exit_status", "report")
-FULL_RUNS = ("sibling", "remote", "core-smoke")
+FULL_RUNS = ("existing", "remote", "core-smoke")
 FULL_REPOSITORY_KEYS = (
     "directory",
     "repository",
@@ -966,8 +977,8 @@ def full_report_violations(report: object) -> list[str]:
         if options["transport"] not in ("https", "ssh"):
             found.append("options.transport: is not https or ssh")
         requested = options["core_smoke"]
-        if requested not in (None, "sibling", "remote"):
-            found.append("options.core_smoke: is not null, sibling, or remote")
+        if requested not in (None, "existing", "remote"):
+            found.append("options.core_smoke: is not null, existing, or remote")
 
     platform_info = report["platform"]
     if _has_keys(found, "platform", platform_info, FULL_PLATFORM_KEYS):
@@ -1007,7 +1018,7 @@ def full_report_violations(report: object) -> list[str]:
             found.append(f"{name}.location: is not null or a non-empty string")
 
     should_pass = (
-        outcomes.get("sibling") == "passed"
+        outcomes.get("existing") == "passed"
         and outcomes.get("remote") == "passed"
         and outcomes.get("core-smoke") in ("passed", "not-requested")
         and complete
@@ -1098,9 +1109,9 @@ def _check_full_repositories(
         verified = item["verified_in"]
         if not isinstance(verified, list) or verified not in (
             [],
-            ["sibling"],
+            ["existing"],
             ["remote"],
-            ["sibling", "remote"],
+            ["existing", "remote"],
         ):
             found.append(f"{name}.verified_in: is not a list of scenarios in order")
             verified = []
@@ -1112,7 +1123,7 @@ def _check_full_repositories(
         if contract not in (None, "none", "core-smoke"):
             found.append(f"{name}.contract: {contract!r} is not documented")
         coverage = item["coverage"]
-        both = verified == ["sibling", "remote"]
+        both = verified == ["existing", "remote"]
         expected = (
             "incomplete"
             if not both

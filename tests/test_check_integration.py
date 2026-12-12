@@ -17,6 +17,7 @@ from typing import Any
 from tests.support import (
     REPOSITORY_ROOT,
     SYSTEM_GIT,
+    break_submodules,
     commit_all,
     isolate_git,
     make_pinned_workspace,
@@ -100,15 +101,15 @@ class CheckIntegrationScriptTest(unittest.TestCase):
             item for item in report["repositories"] if item["directory"] == directory
         )
 
-    def test_verified_siblings_exit_zero_with_a_report(self) -> None:
-        self.workspace.make_siblings()
+    def test_verified_submodules_exit_zero_with_a_report(self) -> None:
+        self.workspace.init_submodules()
         before = snapshot(self.workspace.parent)
-        result, report = self.check("sibling")
+        result, report = self.check("existing")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, "")
         self.assertEqual(snapshot(self.workspace.parent), before)
         self.assertEqual(report["status"], "passed")
-        self.assertEqual(report["scenario"], "sibling")
+        self.assertEqual(report["scenario"], "existing")
         revision = run_git("rev-parse", "HEAD", cwd=self.host).strip()
         self.assertIn(f"Workspace revision: {revision} (verified)", result.stdout)
         self.assertIn(
@@ -120,7 +121,7 @@ class CheckIntegrationScriptTest(unittest.TestCase):
     def test_failed_checkouts_exit_one_with_actionable_evidence(self) -> None:
         # test_verification.py covers each failure; this run checks how the
         # script reports two of them.
-        paths = self.workspace.make_siblings()
+        paths = self.workspace.init_submodules()
         run_git(
             "remote",
             "set-url",
@@ -131,7 +132,7 @@ class CheckIntegrationScriptTest(unittest.TestCase):
         write_text(paths["opentlv"] / "newer.txt", "newer\n")
         newer = commit_all(paths["opentlv"], "Add a newer commit")
         before = snapshot(self.workspace.parent)
-        result, report = self.check("sibling")
+        result, report = self.check("existing")
         self.assertEqual(result.returncode, 1)
         self.assertEqual(snapshot(self.workspace.parent), before)
         self.assertEqual(report["status"], "failed")
@@ -161,7 +162,7 @@ class CheckIntegrationScriptTest(unittest.TestCase):
         self.assertIn("2 problem(s) found", result.stderr)
 
     def test_missing_checkouts_are_reported_not_cloned(self) -> None:
-        result, report = self.check("sibling")
+        result, report = self.check("existing")
         self.assertEqual(result.returncode, 1)
         self.assertEqual(
             [item["status"] for item in report["repositories"]], ["failed", "failed"]
@@ -171,23 +172,23 @@ class CheckIntegrationScriptTest(unittest.TestCase):
         )
 
     def test_writes_the_default_report_in_the_host_build_directory(self) -> None:
-        self.workspace.make_siblings()
-        result = run("sibling", "--root", str(self.host), cwd=self.base)
+        self.workspace.init_submodules()
+        result = run("existing", "--root", str(self.host), cwd=self.base)
         self.assertEqual(result.returncode, 0, result.stderr)
-        path = self.host / "build" / "integration" / "sibling.json"
+        path = self.host / "build" / "integration" / "existing.json"
         self.assertEqual(
             json.loads(path.read_text(encoding="utf-8"))["status"], "passed"
         )
         # The report is ignored, so a second run still sees a clean workspace.
         self.assertEqual(
-            run("sibling", "--root", str(self.host), cwd=self.base).returncode, 0
+            run("existing", "--root", str(self.host), cwd=self.base).returncode, 0
         )
 
     def test_report_that_cannot_be_written_exits_one(self) -> None:
-        self.workspace.make_siblings()
+        self.workspace.init_submodules()
         self.report.mkdir(parents=True)
         result = run(
-            "sibling",
+            "existing",
             "--root",
             str(self.host),
             "--report",
@@ -198,16 +199,16 @@ class CheckIntegrationScriptTest(unittest.TestCase):
         self.assertIn("the report cannot be written", result.stderr)
 
     def test_dirty_workspace_exits_one(self) -> None:
-        self.workspace.make_siblings()
+        self.workspace.init_submodules()
         write_text(self.host / "scratch.txt", "scratch\n")
-        result, report = self.check("sibling")
+        result, report = self.check("existing")
         self.assertEqual(result.returncode, 1)
         self.assertEqual(report["workspace"]["status"], "failed")
         self.assertIn("error: host checkout: ", result.stderr)
         self.assertIn("scratch.txt", result.stderr)
         # Once committed, the same workspace passes under its new revision.
         revision = commit_all(self.host, "Add scratch file")
-        result, report = self.check("sibling")
+        result, report = self.check("existing")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(report["workspace"]["revision"], revision)
 
@@ -223,30 +224,30 @@ class CheckIntegrationScriptTest(unittest.TestCase):
             self.assertIn("git fetch failed", item["problem"])
         self.assertNotIn("https://", result.stdout + result.stderr)
 
-    def test_invalid_manifest_exits_one_and_still_writes_a_report(self) -> None:
-        self.workspace.pin({"opentlv": "main"})
-        result, report = self.check("sibling")
+    def test_invalid_submodules_exit_one_and_still_write_a_report(self) -> None:
+        break_submodules(self.workspace.host)
+        result, report = self.check("existing")
         self.assertEqual(result.returncode, 1)
         self.assertEqual(report["workspace"]["status"], "verified")
         self.assertEqual(report["repositories"], [])
         self.assertEqual(
-            {item["source"] for item in report["problems"]}, {"integration.toml"}
+            {item["source"] for item in report["problems"]}, {".gitmodules"}
         )
-        self.assertIn("error: integration.toml: ", result.stderr)
+        self.assertIn("error: .gitmodules: ", result.stderr)
         self.assertIn("Checked 0 managed repositories", result.stdout)
 
     def test_both_scenarios_report_the_same_checkouts(self) -> None:
-        self.workspace.make_siblings()
+        self.workspace.init_submodules()
         before = {
             path: snapshot(path)
             for path in (self.workspace.parent, self.workspace.remotes)
         }
-        sibling_result, sibling = self.check("sibling")
+        existing_result, existing = self.check("existing")
         remote_result, remote = self.check("remote")
-        self.assertEqual(sibling_result.returncode, 0, sibling_result.stderr)
+        self.assertEqual(existing_result.returncode, 0, existing_result.stderr)
         self.assertEqual(remote_result.returncode, 0, remote_result.stderr)
         self.assertEqual(remote["status"], "passed")
-        self.assertEqual({**sibling, "scenario": "remote"}, remote)
+        self.assertEqual({**existing, "scenario": "remote"}, remote)
         # The remote run created its checkouts in the temporary directory,
         # which check() has found empty again, and changed nothing else.
         self.assertEqual(
@@ -259,7 +260,7 @@ class CheckIntegrationScriptTest(unittest.TestCase):
         for args in (
             (),
             ("other",),
-            ("sibling", "--root", str(self.base / "missing")),
+            ("existing", "--root", str(self.base / "missing")),
             ("remote", "--transport", "ftp"),
         ):
             with self.subTest(args=args):

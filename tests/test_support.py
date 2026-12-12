@@ -183,9 +183,9 @@ def passed_report() -> dict[str, Any]:
     """Return a passing report with one repository in the documented format."""
     return {
         "schema": "opentlv-integration-provenance",
-        "schema_version": 1,
+        "schema_version": 2,
         "status": "passed",
-        "scenario": "sibling",
+        "scenario": "existing",
         "workspace": {
             "revision": "3" * 40,
             "status": "verified",
@@ -347,7 +347,7 @@ def passed_smoke_report() -> dict[str, Any]:
     provenance = passed_report()
     return {
         "schema": "opentlv-core-smoke",
-        "schema_version": 1,
+        "schema_version": 2,
         "status": "passed",
         "scenario": "remote",
         "workspace": provenance["workspace"],
@@ -507,7 +507,7 @@ def passed_full_report() -> dict[str, Any]:
     """Return a passing aggregated report with the Core smoke."""
     return {
         "schema": "opentlv-full-integration",
-        "schema_version": 1,
+        "schema_version": 2,
         "status": "passed",
         "workspace": {"revision": WORKSPACE},
         "options": {"transport": "https", "core_smoke": "remote"},
@@ -521,7 +521,7 @@ def passed_full_report() -> dict[str, Any]:
                 "exit_status": 0,
                 "report": f"{name}.json",
             }
-            for name in ("sibling", "remote")
+            for name in ("existing", "remote")
         ]
         + [
             {
@@ -538,13 +538,13 @@ def passed_full_report() -> dict[str, Any]:
                 "directory": "opentlv",
                 "repository": "github.com/OpenTLV/opentlv",
                 "revision": PIN,
-                "actual": {"sibling": PIN, "remote": PIN, "core-smoke": PIN},
-                "verified_in": ["sibling", "remote"],
+                "actual": {"existing": PIN, "remote": PIN, "core-smoke": PIN},
+                "verified_in": ["existing", "remote"],
                 "contract": "core-smoke",
                 "coverage": "runtime",
             }
         ],
-        "durations_ms": {"sibling": 10, "remote": 20, "core-smoke": 30, "total": 61},
+        "durations_ms": {"existing": 10, "remote": 20, "core-smoke": 30, "total": 61},
         "problems": [],
     }
 
@@ -640,7 +640,7 @@ class FullReportViolationsTest(unittest.TestCase):
         report["runs"][2]["outcome"] = "passed"
         self.assertRejected(report, "runs[2]: not-requested does not match")
         report = passed_full_report()
-        report["runs"][2]["scenario"] = "sibling"
+        report["runs"][2]["scenario"] = "existing"
         self.assertRejected(report, "runs[2].scenario")
 
     def test_coverage_must_follow_the_evidence(self) -> None:
@@ -654,10 +654,10 @@ class FullReportViolationsTest(unittest.TestCase):
         report["repositories"][0]["actual"]["core-smoke"] = None
         self.assertRejected(report, "actual.core-smoke")
         report = passed_full_report()
-        report["repositories"][0]["actual"]["sibling"] = WORKSPACE
+        report["repositories"][0]["actual"]["existing"] = WORKSPACE
         self.assertRejected(report, "differs from the pin in a verifying scenario")
         report = passed_full_report()
-        report["repositories"][0]["verified_in"] = ["remote", "sibling"]
+        report["repositories"][0]["verified_in"] = ["remote", "existing"]
         self.assertRejected(report, "verified_in")
 
     def test_status_must_agree_with_the_evidence_and_problems(self) -> None:

@@ -14,7 +14,7 @@ from typing import Any
 from unittest import mock
 
 from opentlv_workspace import provenance
-from opentlv_workspace.bootstrap import HOST_SOURCE
+from opentlv_workspace.checkouts import HOST_SOURCE
 from opentlv_workspace.diagnostics import Diagnostic
 from opentlv_workspace.git import GitError
 from opentlv_workspace.provenance import (
@@ -40,6 +40,7 @@ from opentlv_workspace.selection import (
 from opentlv_workspace.verification import Check
 from tests.support import (
     SYSTEM_GIT,
+    break_submodules,
     commit_all,
     isolate_git,
     make_checkout,
@@ -175,21 +176,21 @@ class _ProvenanceTest(unittest.TestCase):
             self.assertNotIn("secret", value)
 
 
-class SiblingProvenanceTest(_ProvenanceTest):
-    def test_verified_siblings_pass_with_their_revisions(self) -> None:
-        self.workspace.make_siblings()
-        evidence = self.collect(Scenario.SIBLING)
+class ExistingProvenanceTest(_ProvenanceTest):
+    def test_verified_submodules_pass_with_their_revisions(self) -> None:
+        self.workspace.init_submodules()
+        evidence = self.collect(Scenario.EXISTING)
         self.assertTrue(evidence.passed, evidence.diagnostics)
-        self.assertEqual(evidence.directory, self.workspace.parent)
-        self.assertPassed(self.build(evidence), Scenario.SIBLING)
+        self.assertEqual(evidence.directory, self.workspace.repos)
+        self.assertPassed(self.build(evidence), Scenario.EXISTING)
 
     def test_failed_checks_record_what_was_observed(self) -> None:
-        paths = self.workspace.make_siblings()
+        paths = self.workspace.init_submodules()
         write_text(paths["opentlv"] / "newer.txt", "newer\n")
         newer = commit_all(paths["opentlv"], "Add a newer commit")
         write_text(paths[".github"] / "untracked.txt", "untracked\n")
         before = snapshot(self.base)
-        report = self.report(Scenario.SIBLING)
+        report = self.report(Scenario.EXISTING)
         self.assertEqual(snapshot(self.base), before)
         self.assertEqual(report["status"], "failed")
         self.assertEqual(report["workspace"]["status"], "verified")
@@ -226,19 +227,19 @@ class SiblingProvenanceTest(_ProvenanceTest):
         self.assertNoPaths(report)
 
     def test_missing_evidence_is_not_reported_as_passed(self) -> None:
-        paths = self.workspace.make_siblings()
+        paths = self.workspace.init_submodules()
         remove_tree(paths[".github"])
-        report = self.report(Scenario.SIBLING)
+        report = self.report(Scenario.EXISTING)
         github = self.entry(report, ".github")
         self.assertEqual(github["status"], "failed")
         self.assertEqual(github["actual"], {"repository": None, "revision": None})
         self.assertEqual(github["checks"], outcomes("failed"))
-        self.assertIn("is missing", github["problem"])
+        self.assertIn("is not initialized", github["problem"])
         self.assertEqual(self.entry(report, "opentlv")["status"], "verified")
         self.assertEqual(report["status"], "failed")
 
     def test_wrong_origin_records_the_repository_without_credentials(self) -> None:
-        paths = self.workspace.make_siblings()
+        paths = self.workspace.init_submodules()
         run_git(
             "remote",
             "set-url",
@@ -246,7 +247,7 @@ class SiblingProvenanceTest(_ProvenanceTest):
             "https://secret@github.com/Fork/opentlv.git",
             cwd=paths["opentlv"],
         )
-        report = self.report(Scenario.SIBLING)
+        report = self.report(Scenario.EXISTING)
         opentlv = self.entry(report, "opentlv")
         self.assertEqual(
             opentlv["actual"],
@@ -257,9 +258,9 @@ class SiblingProvenanceTest(_ProvenanceTest):
 
     def test_paths_in_messages_are_replaced(self) -> None:
         # The fix for a missing origin names the checkout path.
-        paths = self.workspace.make_siblings()
+        paths = self.workspace.init_submodules()
         run_git("remote", "remove", "origin", cwd=paths["opentlv"])
-        evidence = self.collect(Scenario.SIBLING)
+        evidence = self.collect(Scenario.EXISTING)
         self.assertIn(str(paths["opentlv"]), str(evidence.diagnostics[0]))
         report = self.build(evidence)
         self.assertIn(
@@ -268,22 +269,22 @@ class SiblingProvenanceTest(_ProvenanceTest):
         )
         self.assertNoPaths(report)
 
-    def test_invalid_manifest_still_records_the_workspace(self) -> None:
-        self.workspace.pin({"opentlv": "main"})
-        report = self.report(Scenario.SIBLING)
+    def test_invalid_submodules_still_record_the_workspace(self) -> None:
+        break_submodules(self.host)
+        report = self.report(Scenario.EXISTING)
         self.assertEqual(report["status"], "failed")
         self.assertEqual(report["workspace"]["status"], "verified")
         self.assertEqual(report["workspace"]["revision"], head(self.host))
         self.assertEqual(report["repositories"], [])
         self.assertTrue(report["problems"])
         self.assertTrue(
-            all(item["source"] == "integration.toml" for item in report["problems"]),
+            all(item["source"] == ".gitmodules" for item in report["problems"]),
             report["problems"],
         )
 
     def test_missing_git_checks_nothing(self) -> None:
         evidence = collect_evidence(
-            self.host, Scenario.SIBLING, git=None, search_path=""
+            self.host, Scenario.EXISTING, git=None, search_path=""
         )
         self.assertFalse(evidence.passed)
         report = self.build(evidence)
@@ -296,9 +297,9 @@ class SiblingProvenanceTest(_ProvenanceTest):
         self.assertEqual([item["source"] for item in report["problems"]], ["git"])
 
     def test_dirty_workspace_fails_the_run(self) -> None:
-        self.workspace.make_siblings()
+        self.workspace.init_submodules()
         write_text(self.host / "scratch.txt", "scratch\n")
-        report = self.report(Scenario.SIBLING)
+        report = self.report(Scenario.EXISTING)
         self.assertEqual(report["status"], "failed")
         workspace = report["workspace"]
         self.assertEqual(workspace["status"], "failed")
@@ -537,14 +538,14 @@ class WriteReportTest(unittest.TestCase):
         self.base = Path(tmp.name).resolve()
 
     def test_creates_directories_and_replaces_an_existing_report(self) -> None:
-        path = self.base / "build" / "integration" / "sibling.json"
+        path = self.base / "build" / "integration" / "existing.json"
         write_report(path, {"status": "failed"})
         write_report(path, {"status": "passed", "name": "é"})
         self.assertEqual(
             path.read_bytes(),
             b'{\n  "status": "passed",\n  "name": "\xc3\xa9"\n}\n',
         )
-        self.assertEqual(os.listdir(path.parent), ["sibling.json"])
+        self.assertEqual(os.listdir(path.parent), ["existing.json"])
 
     def test_failure_leaves_no_partial_file(self) -> None:
         path = self.base / "report.json"

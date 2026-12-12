@@ -12,11 +12,14 @@ from pathlib import Path
 from unittest import mock
 
 from opentlv_workspace import checkouts, selection, verification
-from opentlv_workspace.bootstrap import GIT_SOURCE, Target
-from opentlv_workspace.checkouts import CheckoutState, CheckoutStatus
+from opentlv_workspace.checkouts import (
+    GIT_SOURCE,
+    HOST_SOURCE,
+    CheckoutState,
+    CheckoutStatus,
+    Target,
+)
 from opentlv_workspace.git import Git, GitError, query_git, run_bounded
-from opentlv_workspace.inventory import Repository
-from opentlv_workspace.manifest import Pin
 from opentlv_workspace.remotes import Transport, remote_url
 from opentlv_workspace.selection import (
     CHECKOUT_TIMEOUT_SECONDS,
@@ -30,31 +33,32 @@ from opentlv_workspace.selection import (
     Scenario,
     Selection,
     checkout_pinned,
-    pair_pins,
+    components,
     plan_integration,
     remote_checkouts,
     remove_tree,
-    select_siblings,
+    select_existing,
 )
+from opentlv_workspace.submodules import Repository, Submodule
 from opentlv_workspace.verification import Check, Verification
 from tests.support import (
     SYSTEM_GIT,
+    VALID_ENTRIES,
     commit_all,
-    inventory_text,
+    gitmodules_text,
     isolate_git,
     make_checkout,
     make_host,
     make_pinned_workspace,
-    manifest_text,
-    pin,
     run_git,
+    set_gitlinks,
     snapshot,
     write_text,
 )
 
 GITHUB = Repository("github.com", "OpenTLV", ".github", ".github")
 OPENTLV = Repository("github.com", "OpenTLV", "opentlv", "opentlv")
-INVENTORY = (GITHUB, OPENTLV)
+MANAGED = (GITHUB, OPENTLV)
 READ_ONLY_COMMANDS = {
     ("rev-parse",),
     ("remote",),
@@ -96,42 +100,18 @@ def head(path: Path) -> str:
     return run_git("rev-parse", "HEAD", cwd=path).strip()
 
 
-class PairPinsTest(unittest.TestCase):
-    def pins(self, *revisions: str) -> tuple[Pin, ...]:
-        return tuple(
-            Pin(repository.host, repository.owner, repository.name, revision)
-            for repository, revision in zip(INVENTORY, revisions, strict=True)
-        )
-
-    def test_pairs_in_inventory_order_with_remote_urls(self) -> None:
+class ComponentsTest(unittest.TestCase):
+    def test_keeps_submodule_order_with_remote_urls(self) -> None:
+        submodules = (Submodule(GITHUB, "1" * 40), Submodule(OPENTLV, "2" * 40))
         for transport in Transport:
             with self.subTest(transport):
-                components = pair_pins(
-                    INVENTORY, self.pins("1" * 40, "2" * 40), transport
-                )
                 self.assertEqual(
-                    components,
+                    components(submodules, transport),
                     (
                         Component(GITHUB, "1" * 40, remote_url(GITHUB, transport)),
                         Component(OPENTLV, "2" * 40, remote_url(OPENTLV, transport)),
                     ),
                 )
-
-    def test_rejects_pins_that_do_not_match_the_inventory(self) -> None:
-        pins = self.pins("1" * 40, "2" * 40)
-        cases = {
-            "missing": pins[:1],
-            "extra": (*pins, Pin("github.com", "OpenTLV", "extra", "4" * 40)),
-            "reordered": (pins[1], pins[0]),
-            "other spelling": (
-                pins[0],
-                Pin("github.com", "opentlv", "opentlv", "2" * 40),
-            ),
-        }
-        for name, case in cases.items():
-            with self.subTest(name):
-                with self.assertRaises(ValueError):
-                    pair_pins(INVENTORY, case, Transport.HTTPS)
 
 
 @unittest.skipIf(SYSTEM_GIT is None, "Git is not installed")
@@ -140,11 +120,17 @@ class PlanIntegrationTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.base = Path(tmp.name).resolve()
+        isolate_git(self, self.base)
         assert SYSTEM_GIT is not None
         self.git = SYSTEM_GIT
 
+    def host(self, **options: object) -> Path:
+        host = make_host(self.base / "parent", **options)  # type: ignore[arg-type]
+        commit_all(host, "Add submodules")
+        return host
+
     def test_pairs_every_managed_repository_with_its_pin(self) -> None:
-        host = make_host(self.base)
+        host = self.host()
         plan = plan_integration(host, Transport.SSH, git=self.git)
         self.assertEqual(plan.host, host)
         self.assertEqual(plan.git.executable, self.git)
@@ -157,7 +143,7 @@ class PlanIntegrationTest(unittest.TestCase):
         )
 
     def test_defaults_to_https(self) -> None:
-        plan = plan_integration(make_host(self.base), git=self.git)
+        plan = plan_integration(self.host(), git=self.git)
         self.assertEqual(
             [component.url for component in plan.components],
             [
@@ -166,34 +152,46 @@ class PlanIntegrationTest(unittest.TestCase):
             ],
         )
 
+    def test_reads_the_head_commit_not_the_index(self) -> None:
+        host = self.host()
+        set_gitlinks(host, {"repos/opentlv": "3" * 40, "repos/extra": "4" * 40})
+        write_text(host / ".gitmodules", "broken = [\n")
+        plan = plan_integration(host, git=self.git)
+        self.assertEqual(
+            [component.revision for component in plan.components],
+            ["1" * 40, "2" * 40],
+        )
+
     def test_creates_nothing(self) -> None:
-        make_host(self.base)
+        host = self.host()
         before = snapshot(self.base)
-        plan_integration(self.base / "opentlv-workspace", git=self.git)
+        plan_integration(host, git=self.git)
         self.assertEqual(snapshot(self.base), before)
 
-    def test_reports_every_problem_together(self) -> None:
-        pins = [pin(name=".github", revision="main")]
-        host = make_host(self.base, manifest=manifest_text(pins))
+    def test_missing_git_is_reported(self) -> None:
+        host = self.host()
         with self.assertRaises(IntegrationError) as context:
             plan_integration(host, git=None, search_path="")
-        messages = [str(item) for item in context.exception.diagnostics]
-        self.assertTrue(
-            any("integration.toml: entry 1: revision: 'main'" in m for m in messages),
-            messages,
-        )
-        self.assertTrue(
-            any(item.source == GIT_SOURCE for item in context.exception.diagnostics),
-            messages,
-        )
+        (diagnostic,) = context.exception.diagnostics
+        self.assertEqual(diagnostic.source, GIT_SOURCE)
 
-    def test_invalid_inventory_skips_the_membership_check(self) -> None:
-        host = make_host(self.base, inventory=inventory_text([]))
+    def test_host_without_commit_is_reported(self) -> None:
+        host = make_host(self.base / "parent")
+        with self.assertRaises(IntegrationError) as context:
+            plan_integration(host, git=self.git)
+        (diagnostic,) = context.exception.diagnostics
+        self.assertEqual(diagnostic.source, HOST_SOURCE)
+        self.assertIn("has no commit checked out", diagnostic.message)
+
+    def test_every_submodule_problem_is_reported(self) -> None:
+        text = gitmodules_text(VALID_ENTRIES).replace("ignore = all", "ignore = none")
+        host = self.host(gitmodules=text)
         with self.assertRaises(IntegrationError) as context:
             plan_integration(host, git=self.git)
         messages = [str(item) for item in context.exception.diagnostics]
-        self.assertEqual(len(messages), 1, messages)
-        self.assertTrue(messages[0].startswith("repositories.toml: "), messages)
+        self.assertEqual(len(messages), 2, messages)
+        for message in messages:
+            self.assertIn("every submodule sets ignore = all", message)
 
 
 class _ScenarioTest(unittest.TestCase):
@@ -209,6 +207,7 @@ class _ScenarioTest(unittest.TestCase):
         self.workspace = make_pinned_workspace(self.base)
         self.host = self.workspace.host
         self.parent = self.workspace.parent
+        self.repos = self.workspace.repos
         self.remotes = self.workspace.remotes
         self.sources = self.workspace.sources
         self.revisions = self.workspace.revisions
@@ -221,7 +220,7 @@ class _ScenarioTest(unittest.TestCase):
                 merged[repository.name],
                 remote_url(repository, Transport.SSH),
             )
-            for repository in INVENTORY
+            for repository in MANAGED
         )
         return IntegrationPlan(self.host, self.git, components)
 
@@ -246,12 +245,12 @@ class _ScenarioTest(unittest.TestCase):
 
 
 @unittest.skipIf(SYSTEM_GIT is None, "Git is not installed")
-class SelectSiblingsTest(_ScenarioTest):
+class SelectExistingTest(_ScenarioTest):
     def test_selects_the_existing_checkout_of_each_managed_repository(self) -> None:
-        paths = self.workspace.make_siblings()
-        selected = select_siblings(self.plan())
-        self.assertIs(selected.scenario, Scenario.SIBLING)
-        self.assertEqual(selected.directory, self.parent)
+        paths = self.workspace.init_submodules()
+        selected = select_existing(self.plan())
+        self.assertIs(selected.scenario, Scenario.EXISTING)
+        self.assertEqual(selected.directory, self.repos)
         self.assertEqual(selected.diagnostics, ())
         self.assertEqual(
             [checkout.path for checkout in selected.checkouts],
@@ -269,16 +268,16 @@ class SelectSiblingsTest(_ScenarioTest):
             self.assertEqual(verified.origin, checkout.component.repository.identity)
 
     def test_selects_only_managed_repositories(self) -> None:
-        self.workspace.make_siblings()
-        make_checkout(self.parent / "other", origin="git@github.com:OpenTLV/other.git")
-        selected = select_siblings(self.plan())
+        self.workspace.init_submodules()
+        make_checkout(self.repos / "other", origin="git@github.com:OpenTLV/other.git")
+        selected = select_existing(self.plan())
         self.assertEqual(
             [checkout.path.name for checkout in selected.checkouts],
             [".github", "opentlv"],
         )
 
     def test_leaves_developer_checkouts_unchanged(self) -> None:
-        paths = self.workspace.make_siblings()
+        paths = self.workspace.init_submodules()
         # Work in progress that a fetch, reset, checkout, or clean would
         # change: another branch, a commit ahead of the pin, staged and
         # unstaged changes, and untracked and ignored files.
@@ -289,7 +288,8 @@ class SelectSiblingsTest(_ScenarioTest):
         run_git("add", "staged.txt", cwd=work)
         write_text(work / "README.md", "unstaged\n")
         write_text(work / "untracked.txt", "untracked\n")
-        write_text(work / ".git" / "info" / "exclude", "*.log\n")
+        exclude = run_git("rev-parse", "--git-path", "info/exclude", cwd=work).strip()
+        write_text(work / exclude, "*.log\n")
         write_text(work / "ignored.log", "ignored\n")
         # A checkout at the pin with only untracked files runs every check.
         write_text(paths[".github"] / "untracked.txt", "untracked\n")
@@ -310,7 +310,7 @@ class SelectSiblingsTest(_ScenarioTest):
                 selection, "run_bounded", side_effect=AssertionError("ran Git")
             ),
         ):
-            selected = select_siblings(self.plan())
+            selected = select_existing(self.plan())
         self.assertProblem(selected, ".github", "has uncommitted changes")
         self.assertProblem(selected, "opentlv", "not at the pinned commit")
         self.assertEqual(snapshot(self.base), before)
@@ -320,11 +320,13 @@ class SelectSiblingsTest(_ScenarioTest):
         )
 
     def test_checkout_at_another_revision_is_rejected_unchanged(self) -> None:
-        paths = self.workspace.make_siblings()
+        paths = self.workspace.init_submodules()
         newer = self.push("opentlv", "newer\n")
-        run_git("pull", "--quiet", "--ff-only", cwd=paths["opentlv"])
+        bare = self.remotes / "OpenTLV" / "opentlv.git"
+        run_git("fetch", "--quiet", str(bare), "main", cwd=paths["opentlv"])
+        run_git("checkout", "--quiet", "--detach", "FETCH_HEAD", cwd=paths["opentlv"])
         before = snapshot(self.base)
-        selected = select_siblings(self.plan())
+        selected = select_existing(self.plan())
         self.assertProblem(
             selected,
             "opentlv",
@@ -339,11 +341,13 @@ class SelectSiblingsTest(_ScenarioTest):
         self.assertEqual(snapshot(self.base), before)
 
     def test_dirty_checkout_is_rejected_unchanged(self) -> None:
-        paths = self.workspace.make_siblings()
+        paths = self.workspace.init_submodules()
         write_text(paths["opentlv"] / "README.md", "unstaged\n")
         write_text(paths["opentlv"] / "untracked.txt", "untracked\n")
+        # ignore = all hides the changes from git status in the host.
+        self.assertEqual(run_git("status", "--porcelain", cwd=self.host), "")
         before = snapshot(self.base)
-        selected = select_siblings(self.plan())
+        selected = select_existing(self.plan())
         self.assertProblem(
             selected,
             "opentlv",
@@ -353,14 +357,18 @@ class SelectSiblingsTest(_ScenarioTest):
         self.assertEqual(snapshot(self.base), before)
 
     def test_missing_checkout_is_reported_and_never_cloned(self) -> None:
-        paths = self.workspace.make_siblings()
+        paths = self.workspace.init_submodules()
         missing = paths[".github"]
         remove_tree(missing)
         before = snapshot(self.base)
-        selected = select_siblings(self.plan())
+        selected = select_existing(self.plan())
         self.assertEqual(len(selected.checkouts), 2)
         problem = self.assertProblem(
-            selected, ".github", "is missing", "never clones", "bootstrap.py"
+            selected,
+            ".github",
+            "is not initialized",
+            "never initializes",
+            "git submodule update --init -- repos/.github",
         )
         verified = selected.checkouts[0].verification
         assert verified is not None
@@ -373,13 +381,13 @@ class SelectSiblingsTest(_ScenarioTest):
         self.assertEqual(snapshot(self.base), before)
 
     def test_conflicting_checkout_is_reported_unchanged(self) -> None:
-        self.workspace.make_siblings()
-        wrong = self.parent / "opentlv"
+        self.workspace.init_submodules()
+        wrong = self.repos / "opentlv"
         run_git(
             "remote", "set-url", "origin", "git@github.com:Other/opentlv.git", cwd=wrong
         )
         before = snapshot(self.base)
-        selected = select_siblings(self.plan())
+        selected = select_existing(self.plan())
         self.assertProblem(
             selected,
             "opentlv",
@@ -388,12 +396,36 @@ class SelectSiblingsTest(_ScenarioTest):
         self.assertIsNone(selected.checkouts[0].problem)
         self.assertEqual(snapshot(self.base), before)
 
+    def test_uninitialized_submodule_is_reported_and_never_initialized(self) -> None:
+        self.workspace.init_submodules()
+        run_git(
+            "submodule", "deinit", "--quiet", "--force", "repos/.github", cwd=self.host
+        )
+        self.assertEqual(list((self.repos / ".github").iterdir()), [])
+        before = snapshot(self.base)
+        selected = select_existing(self.plan())
+        self.assertProblem(
+            selected,
+            ".github",
+            "is not initialized",
+            "git submodule update --init -- repos/.github",
+        )
+        self.assertIsNone(selected.checkouts[1].problem)
+        self.assertEqual(snapshot(self.base), before)
+
+    def test_never_initialized_workspace_reports_every_submodule(self) -> None:
+        selected = select_existing(self.plan())
+        for name in (".github", "opentlv"):
+            self.assertProblem(selected, name, "is not initialized")
+
     def test_directory_that_is_not_a_checkout_is_reported(self) -> None:
-        self.workspace.make_siblings()
-        remove_tree(self.parent / ".github")
-        (self.parent / ".github").mkdir()
-        selected = select_siblings(self.plan())
-        self.assertProblem(selected, ".github", "is not a Git checkout")
+        self.workspace.init_submodules()
+        run_git(
+            "submodule", "deinit", "--quiet", "--force", "repos/.github", cwd=self.host
+        )
+        write_text(self.repos / ".github" / "stray.txt", "stray\n")
+        selected = select_existing(self.plan())
+        self.assertProblem(selected, ".github", "not the root of its own checkout")
 
 
 @unittest.skipIf(SYSTEM_GIT is None, "Git is not installed")
@@ -458,7 +490,7 @@ class RemoteCheckoutsTest(_ScenarioTest):
         self.assertEqual(os.listdir(self.temporary), [])
 
     def test_leaves_developer_checkouts_and_remotes_unchanged(self) -> None:
-        paths = self.workspace.make_siblings()
+        paths = self.workspace.init_submodules()
         write_text(paths["opentlv"] / "untracked.txt", "keep\n")
         self.push("opentlv", "newer\n")
         before = snapshot(self.base)
@@ -662,7 +694,7 @@ class RemoteCheckoutsTest(_ScenarioTest):
     def test_existing_path_is_never_used(self) -> None:
         component = self.plan().components[1]
         existing = make_checkout(
-            self.parent / "opentlv", origin=remote_url(OPENTLV, Transport.SSH)
+            self.repos / "opentlv", origin=remote_url(OPENTLV, Transport.SSH)
         )
         write_text(existing / "untracked.txt", "keep\n")
         file = self.parent / "file"

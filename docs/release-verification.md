@@ -18,6 +18,9 @@ at the reviewed candidate commit. Use an authenticated GitHub CLI session
 with read access to Actions, and have GnuPG, Python, jq, curl, unzip, and
 `sha256sum` available.
 Set `version`, `candidate`, and `run_id` from the release record.
+Releases before 0.2 name the existing scenario `sibling` in their
+artifacts and snapshots; set `existing=sibling` for them. Their checkout at
+the candidate commit holds the 0.1 tools that read that evidence.
 The [maintainer procedure](releasing.md#rehearse-with-the-published-releases)
 lists these values for both published releases. Set `public_key` to the independently retained
 Workspace public key and `fingerprint` to its approved signing fingerprint.
@@ -117,7 +120,7 @@ download_artifact() {
 }
 
 download_artifact release-snapshots
-for scenario in remote sibling; do
+for scenario in remote "${existing:-existing}"; do
   reports=()
   for platform in ubuntu-24.04 windows-2022 macos-15; do
     name="full-integration-$scenario-$platform"
@@ -137,7 +140,7 @@ GitHub-hosted runner. The [RC run] predates the attestation job and has ZIP
 digests and the signed tag as evidence. [GitHub attestation verification]
 
 ```bash
-for scenario in remote sibling; do
+for scenario in remote "${existing:-existing}"; do
   gh attestation verify "$evidence/release-snapshots/snapshot-$scenario.json" \
     --repo "$repo" --signer-workflow "$repo/.github/workflows/release.yml" \
     --source-ref refs/heads/main --source-digest "$candidate" --deny-self-hosted-runners \

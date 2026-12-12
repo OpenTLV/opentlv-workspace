@@ -1,9 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Marek Cingel
 # SPDX-License-Identifier: MIT
 
-# Full integration of the reviewed pins. Checks out the pinned commits of
-# the managed repositories next to the workspace, runs both checkout
-# scenarios with scripts/run_full_integration.py, runs the Core smoke on
+# Full integration of the reviewed pins. Initializes the submodules of the
+# managed repositories at their Gitlinks, runs both checkout scenarios with
+# scripts/run_full_integration.py, runs the Core smoke on
 # the platforms of Core's compiler matrix, and uploads every report. It
 # runs only when a maintainer starts it or another workflow of this
 # repository calls it, never on pull requests or pushes. The aggregate job
@@ -18,14 +18,14 @@ on:
           Checkout scenario of the Core smoke on Linux and Windows, or none
           for checkout provenance only
         type: choice
-        options: [remote, sibling, none]
+        options: [remote, existing, none]
         default: remote
   workflow_call:
     inputs:
       core-smoke:
         description: >-
           Checkout scenario of the Core smoke on Linux and Windows: remote,
-          sibling, or none
+          existing, or none
         type: string
         default: remote
 
@@ -82,16 +82,21 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: '3.11'
-      - name: Check the repository inventory and integration manifest
-        run: python scripts/check_inventory.py
-      - name: Check out the pinned commits next to the workspace
-        id: siblings
-        run: python scripts/checkout_pinned_siblings.py
+      - name: Check the submodule layout of the commit
+        env:
+          REVISION: ${{ github.sha }}
+        run: python scripts/check_layout.py --revision "$REVISION"
+      # actions/checkout initializes no submodule. Initialize each one at
+      # its Gitlink here, so that the existing scenario has its checkouts.
+      # Without --recursive, nested submodules stay uninitialized.
+      - name: Initialize the submodules at their Gitlinks
+        id: submodules
+        run: git -c protocol.file.allow=never submodule update --init --checkout
       - name: Run full integration
         id: full
-        # Run also when the sibling checkouts failed, so that the reports
-        # record why the sibling scenario fails.
-        if: ${{ !cancelled() && steps.siblings.outcome != 'skipped' }}
+        # Run also when initialization failed, so that the reports record
+        # why the existing scenario fails.
+        if: ${{ !cancelled() && steps.submodules.outcome != 'skipped' }}
         env:
           CORE_SMOKE: ${{ inputs.core-smoke }}
           SMOKE_SUPPORTED: ${{ matrix.smoke }}
@@ -100,14 +105,14 @@ jobs:
         run: |
           options=()
           case "$CORE_SMOKE" in
-            remote | sibling)
+            remote | existing)
               if [ "$SMOKE_SUPPORTED" = true ]; then
                 options=(--core-smoke "$CORE_SMOKE")
               fi
               ;;
             none) ;;
             *)
-              echo "error: core-smoke must be remote, sibling, or none, not '$CORE_SMOKE'" >&2
+              echo "error: core-smoke must be remote, existing, or none, not '$CORE_SMOKE'" >&2
               exit 2
               ;;
           esac

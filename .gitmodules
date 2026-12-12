@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: 2026 Marek Cingel
+# SPDX-License-Identifier: MIT
+
+# Managed component repositories. Each is a submodule under repos/ with its
+# canonical HTTPS URL and ignore = all; its Gitlink pins the commit. Keep
+# entries sorted by path. See docs/layout.md.
+[submodule "repos/.github"]
+	path = repos/.github
+	url = https://github.com/OpenTLV/.github.git
+	ignore = all
+[submodule "repos/opentlv"]
+	path = repos/opentlv
+	url = https://github.com/OpenTLV/opentlv.git
+	ignore = all
+[submodule "repos/opentlv-corpus"]
+	path = repos/opentlv-corpus
+	url = https://github.com/OpenTLV/opentlv-corpus.git
+	ignore = all
+[submodule "repos/opentlv-probe"]
+	path = repos/opentlv-probe
+	url = https://github.com/OpenTLV/opentlv-probe.git
+	ignore = all
+[submodule "repos/opentlv-testlab"]
+	path = repos/opentlv-testlab
+	url = https://github.com/OpenTLV/opentlv-testlab.git
+	ignore = all

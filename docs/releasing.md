@@ -48,8 +48,8 @@ the maintainer's signature and attestation results.
    section, headed `## [<version>] - YYYY-MM-DD`. Leave `Unreleased`
    empty and update the version links. For promotion, preserve
    the RC section and add a dated stable section above it describing the
-   promotion and changes since the RC. Review the diff, every full pin
-   in `integration.toml`, and the release-tools pin. Merge through the
+   promotion and changes since the RC. Review the diff, every Gitlink
+   under `repos/`, and the release-tools pin. Merge through the
    repository's [review process](governance.md#merging-to-main).
 3. Use Bash in a clean Workspace checkout with Git, Python, curl and an
    authenticated GitHub CLI with permission to dispatch the workflow.
@@ -67,7 +67,8 @@ test "$(git rev-parse FETCH_HEAD)" = "${candidate:?Set the reviewed commit}"
 test -z "$(git status --porcelain)"
 git switch --detach "$candidate"
 git show --first-parent --stat HEAD
-git show HEAD:integration.toml
+git show HEAD:.gitmodules
+git ls-tree HEAD -- repos/
 git show HEAD:.github/workflows/release.yml
 ```
 
@@ -106,9 +107,9 @@ gh run watch "${run_id:?Set the dispatch run ID}" --repo "$repo" --exit-status
 ```
 
 The read-only candidate, Full integration and gate jobs use the dispatch
-SHA throughout. Both Full runs check remote and sibling checkouts. Ubuntu
+SHA throughout. Both Full runs check remote and existing checkouts. Ubuntu
 24.04 and Windows 2022 additionally build, install and run the Core smoke
-in the selected scenario (remote in one run, sibling in the other). macOS
+in the selected scenario (remote in one run, existing in the other). macOS
 15 verifies checkout provenance in both scenarios. All components other
 than Core receive checkout provenance on all three platforms. Each snapshot
 binds the Workspace SHA and every managed pin to the SHA-256 digests of

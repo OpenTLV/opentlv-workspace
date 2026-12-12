@@ -1,11 +1,11 @@
 # SPDX-FileCopyrightText: 2026 Marek Cingel
 # SPDX-License-Identifier: MIT
 
-"""Classify the paths where bootstrap expects managed checkouts.
+"""Classify the paths where integration expects managed checkouts.
 
-Each target path is missing, an existing checkout of the inventory entry,
-or a conflict that bootstrap must not touch. The rules are defined in the
-"Existing checkouts" section of docs/inventory.md.
+Each target path is missing, an existing checkout of the managed
+repository, or a conflict that integration must not touch. The rules are
+defined in the "Checkout verification" section of docs/integration.md.
 
 Inspection is read-only. It reads directory entries and runs only
 ``git rev-parse``, ``git remote``, and ``git remote get-url``, which neither
@@ -24,18 +24,35 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
-from opentlv_workspace.bootstrap import Plan, Target
 from opentlv_workspace.diagnostics import Diagnostic
 from opentlv_workspace.git import GitError, query_git
 from opentlv_workspace.remotes import RemoteError, parse_remote, redact_remote
+from opentlv_workspace.submodules import Repository
 
 ORIGIN = "origin"
+GIT_SOURCE = "git"
+HOST_SOURCE = "host checkout"
 
-_MOVE_ASIDE = "move it aside so that bootstrap can clone the repository here"
+_MOVE_ASIDE = "move it aside; integration never changes or replaces a checkout"
+
+
+@dataclass(frozen=True)
+class Target:
+    """A managed repository, where its checkout is expected, and its URL."""
+
+    repository: Repository
+    path: Path
+    url: str
+
+    def diagnostic(self, problem: str | None) -> Diagnostic | None:
+        """Return ``problem`` at this target as a diagnostic, or ``None``."""
+        if problem is None:
+            return None
+        return Diagnostic(self.repository.identity, str(self.path), problem)
 
 
 class CheckoutState(StrEnum):
-    """What bootstrap found at the path of a managed checkout."""
+    """What was found at the path of a managed checkout."""
 
     MISSING = "missing"
     EXISTING = "existing"
@@ -65,19 +82,11 @@ class CheckoutStatus:
         return self.target.diagnostic(self.problem)
 
 
-def inspect_checkouts(plan: Plan) -> tuple[CheckoutStatus, ...]:
-    """Classify the path of every target in ``plan``, in inventory order."""
-    return tuple(
-        inspect_checkout(target, plan.git.executable) for target in plan.targets
-    )
-
-
 def inspect_checkout(target: Target, git: Path) -> CheckoutStatus:
     """Classify the path of ``target`` with the Git executable ``git``.
 
-    ``target.path`` must be the resolved parent directory joined with the
-    entry's directory, as :func:`opentlv_workspace.bootstrap.plan_bootstrap`
-    builds it.
+    ``target.path`` must be the resolved directory that holds the checkouts
+    joined with the repository's directory.
     """
     try:
         os.lstat(target.path)
@@ -126,16 +135,15 @@ def _alias_problem(target: Target) -> str | None:
         actual = next((item for item in names if item.lower() == name.lower()), None)
         found = "" if actual is None else f" as {actual!r}"
         return (
-            f"exists{found} under a name that differs from the inventory "
+            f"exists{found} under a name that differs from the repository "
             f"directory {name!r}; rename it to {name!r}"
         )
     resolved = os.path.realpath(path)
     if os.path.normcase(resolved) != os.path.normcase(str(path)):
         return (
             f"is a symbolic link, junction, or other alias of {resolved}; "
-            "bootstrap accepts only a real directory at this path. Replace the "
-            "alias with the checkout itself, or move it aside so that bootstrap "
-            "can clone the repository here"
+            "integration accepts only a real directory at this path. Replace "
+            "the alias with the checkout itself"
         )
     return None
 

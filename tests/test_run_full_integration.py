@@ -18,6 +18,7 @@ from unittest import mock
 from tests.support import (
     REPOSITORY_ROOT,
     SYSTEM_GIT,
+    break_submodules,
     commit_all,
     full_report_violations,
     isolate_git,
@@ -31,7 +32,7 @@ from tests.support import (
 )
 
 SCRIPT = REPOSITORY_ROOT / "scripts" / "run_full_integration.py"
-SCENARIOS = ("sibling", "remote")
+SCENARIOS = ("existing", "remote")
 AGGREGATED = "full-integration.json"
 
 
@@ -165,7 +166,7 @@ class RunFullIntegrationScriptTest(unittest.TestCase):
         self.assertEqual(after, before, "checkouts or remotes changed")
 
     def test_both_scenarios_pass_and_leave_their_reports(self) -> None:
-        self.workspace.make_siblings()
+        self.workspace.init_submodules()
         before = self.protected()
         result, reports = self.full()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -177,15 +178,15 @@ class RunFullIntegrationScriptTest(unittest.TestCase):
             {item["workspace"]["revision"] for item in reports.values()}, {revision}
         )
         self.assertEqual(
-            {**reports["sibling"], "scenario": "remote"}, reports["remote"]
+            {**reports["existing"], "scenario": "remote"}, reports["remote"]
         )
         stdout = result.stdout
         self.assertLess(
-            stdout.index("== Scenario 1 of 2: sibling =="),
-            stdout.index("Scenario: sibling"),
+            stdout.index("== Scenario 1 of 2: existing =="),
+            stdout.index("Scenario: existing"),
         )
         self.assertLess(
-            stdout.index("Scenario: sibling"),
+            stdout.index("Scenario: existing"),
             stdout.index("== Scenario 2 of 2: remote =="),
         )
         self.assertLess(
@@ -202,10 +203,10 @@ class RunFullIntegrationScriptTest(unittest.TestCase):
         self.assertIn(
             "Coverage: checkout provenance only; nothing from a checkout was run\n"
             "  .github (github.com/OpenTLV/.github): checkout-only: verified in "
-            "sibling and remote; no runtime contract, so nothing from it is ever "
+            "existing and remote; no runtime contract, so nothing from it is ever "
             "run\n"
             "  opentlv (github.com/OpenTLV/opentlv): checkout-only: verified in "
-            "sibling and remote; no runtime coverage, because the Core smoke was "
+            "existing and remote; no runtime coverage, because the Core smoke was "
             "not requested\n",
             stdout,
         )
@@ -226,7 +227,7 @@ class RunFullIntegrationScriptTest(unittest.TestCase):
                 for run in aggregated["runs"]
             ],
             [
-                ("sibling", "passed", "sibling.json"),
+                ("existing", "passed", "existing.json"),
                 ("remote", "passed", "remote.json"),
                 ("core-smoke", "not-requested", None),
             ],
@@ -236,13 +237,13 @@ class RunFullIntegrationScriptTest(unittest.TestCase):
             self.assertEqual(item["revision"], pinned)
             self.assertEqual(
                 item["actual"],
-                {"sibling": pinned, "remote": pinned, "core-smoke": None},
+                {"existing": pinned, "remote": pinned, "core-smoke": None},
             )
             self.assertEqual(item["coverage"], "checkout-only")
         self.assertEqual(aggregated["problems"], [])
 
     def test_repeated_runs_write_the_same_reports(self) -> None:
-        self.workspace.make_siblings()
+        self.workspace.init_submodules()
         first, _ = self.full()
         self.assertEqual(first.returncode, 0, first.stderr)
         before = {
@@ -252,7 +253,7 @@ class RunFullIntegrationScriptTest(unittest.TestCase):
         aggregated = self.aggregated
         # The first reports are ignored by Git, so the workspace stays clean.
         # A stale report is replaced by the report of the new run.
-        write_text(self.output / "sibling.json", '{"status": "passed"}\n')
+        write_text(self.output / "existing.json", '{"status": "passed"}\n')
         second, _ = self.full()
         self.assertEqual(second.returncode, 0, second.stderr)
         self.assertEqual(
@@ -266,16 +267,16 @@ class RunFullIntegrationScriptTest(unittest.TestCase):
         del aggregated["durations_ms"], self.aggregated["durations_ms"]
         self.assertEqual(self.aggregated, aggregated)
 
-    def test_failed_sibling_scenario_keeps_the_remote_result(self) -> None:
-        paths = self.workspace.make_siblings()
+    def test_failed_existing_scenario_keeps_the_remote_result(self) -> None:
+        paths = self.workspace.init_submodules()
         write_text(paths["opentlv"] / "README.md", "changed\n")
         before = self.protected()
         result, reports = self.full()
         self.assertEqual(result.returncode, 1)
         self.unchanged(before)
-        self.assertEqual(reports["sibling"]["status"], "failed")
+        self.assertEqual(reports["existing"]["status"], "failed")
         self.assertEqual(reports["remote"]["status"], "passed")
-        self.assertIn("  sibling: failed (exit status 1), report ", result.stdout)
+        self.assertIn("  existing: failed (exit status 1), report ", result.stdout)
         self.assertIn("  remote: passed (exit status 0), report ", result.stdout)
         self.assertIn(
             f"error: github.com/OpenTLV/opentlv: {paths['opentlv']}: has "
@@ -299,27 +300,27 @@ class RunFullIntegrationScriptTest(unittest.TestCase):
         self.assertEqual(core["coverage"], "incomplete")
         self.assertEqual(
             aggregated["problems"],
-            [{"run": "sibling", **item} for item in reports["sibling"]["problems"]],
+            [{"run": "existing", **item} for item in reports["existing"]["problems"]],
         )
 
-    def test_missing_siblings_fail_without_being_cloned(self) -> None:
+    def test_uninitialized_submodules_fail_without_being_initialized(self) -> None:
         result, reports = self.full()
         self.assertEqual(result.returncode, 1)
         self.assertEqual(
             sorted(os.listdir(self.workspace.parent)), ["opentlv-workspace"]
         )
-        self.assertEqual(reports["sibling"]["status"], "failed")
+        self.assertEqual(reports["existing"]["status"], "failed")
         self.assertEqual(reports["remote"]["status"], "passed")
 
-    def test_failed_remote_scenario_keeps_the_sibling_result(self) -> None:
+    def test_failed_remote_scenario_keeps_the_existing_result(self) -> None:
         # HTTPS is the default transport. The isolated Git refuses it, so the
         # fetch fails without a connection, as it would without network.
-        self.workspace.make_siblings()
+        self.workspace.init_submodules()
         before = self.protected()
         result, reports = self.full(transport=None)
         self.assertEqual(result.returncode, 1)
         self.unchanged(before)
-        self.assertEqual(reports["sibling"]["status"], "passed")
+        self.assertEqual(reports["existing"]["status"], "passed")
         self.assertEqual(reports["remote"]["status"], "failed")
         for item in reports["remote"]["repositories"]:
             self.assertIn("git fetch failed", item["problem"])
@@ -327,7 +328,7 @@ class RunFullIntegrationScriptTest(unittest.TestCase):
         self.assertNotIn("https://", result.stdout + result.stderr)
 
     def test_dirty_workspace_fails_both_scenarios(self) -> None:
-        self.workspace.make_siblings()
+        self.workspace.init_submodules()
         write_text(self.host / "scratch.txt", "scratch\n")
         result, reports = self.full()
         self.assertEqual(result.returncode, 1)
@@ -344,17 +345,17 @@ class RunFullIntegrationScriptTest(unittest.TestCase):
         )
 
     def test_unresolvable_pins_fail_with_both_reports(self) -> None:
-        self.workspace.make_siblings()
-        self.workspace.pin({"opentlv": "main"})
+        self.workspace.init_submodules()
+        break_submodules(self.host)
         result, reports = self.full()
         self.assertEqual(result.returncode, 1)
         for item in reports.values():
             self.assertEqual(item["status"], "failed")
             self.assertEqual(item["repositories"], [])
-        self.assertIn("  sibling: failed (exit status 1), report ", result.stdout)
+        self.assertIn("  existing: failed (exit status 1), report ", result.stdout)
         self.assertIn(
             "error: the pinned repositories cannot be resolved, so no report can "
-            "pass: integration.toml: ",
+            "pass: .gitmodules: ",
             result.stderr,
         )
         self.assertIn(
@@ -363,7 +364,7 @@ class RunFullIntegrationScriptTest(unittest.TestCase):
         )
 
     def test_report_that_cannot_be_written_rejects_the_scenario(self) -> None:
-        self.workspace.make_siblings()
+        self.workspace.init_submodules()
         output = self.base / "reports"
         # A file where the output directory should be.
         write_text(output, "not a directory\n")
@@ -380,7 +381,7 @@ class RunFullIntegrationScriptTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         # Nothing stale can be below a file, so both checks run on every
         # platform and fail to write their reports.
-        self.assertIn("  sibling: rejected (exit status 1), no report", result.stdout)
+        self.assertIn("  existing: rejected (exit status 1), no report", result.stdout)
         self.assertIn("  remote: rejected (exit status 1), no report", result.stdout)
         self.assertIn("2 with rejected evidence", result.stderr)
         self.assertNotIn("cannot be removed", result.stderr)
@@ -389,7 +390,7 @@ class RunFullIntegrationScriptTest(unittest.TestCase):
         self.assertEqual(output.read_text(encoding="utf-8"), "not a directory\n")
 
     def test_writes_reports_to_the_chosen_output_directory(self) -> None:
-        self.workspace.make_siblings()
+        self.workspace.init_submodules()
         output = self.base / "reports"
         assert SYSTEM_GIT is not None
         result = run(
@@ -406,7 +407,7 @@ class RunFullIntegrationScriptTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
-            sorted(os.listdir(output)), [AGGREGATED, "remote.json", "sibling.json"]
+            sorted(os.listdir(output)), ["existing.json", AGGREGATED, "remote.json"]
         )
         self.assertEqual(self.aggregated_report(output)["status"], "passed")
         self.assertFalse(self.output.exists())
@@ -427,15 +428,15 @@ class RunFullIntegrationScriptTest(unittest.TestCase):
     ) -> None:
         """Run full integration and check that the community checkout fails it.
 
-        Only the sibling community checkout differs from its pin, so the
+        Only the existing community checkout differs from its pin, so the
         remote scenario passes, and Core is verified in both.
         """
         result, reports = self.full()
         self.assertEqual(result.returncode, 1)
         self.unchanged(before)
-        self.assertEqual(reports["sibling"]["status"], "failed")
+        self.assertEqual(reports["existing"]["status"], "failed")
         self.assertEqual(reports["remote"]["status"], "passed")
-        entry = self.community_entry(reports["sibling"])
+        entry = self.community_entry(reports["existing"])
         self.assertEqual(entry["status"], "failed")
         self.assertEqual(entry["checks"][failed_check], "failed")
         for key, value in actual.items():
@@ -444,23 +445,23 @@ class RunFullIntegrationScriptTest(unittest.TestCase):
             self.community_entry(reports["remote"])["actual"],
             entry["expected"],
         )
-        for item in reports["sibling"]["repositories"]:
+        for item in reports["existing"]["repositories"]:
             if item["directory"] != ".github":
                 self.assertEqual(item["status"], "verified")
-        sibling = self.workspace.parent / ".github"
+        existing = self.workspace.repos / ".github"
         self.assertIn(
-            f"error: github.com/OpenTLV/.github: {sibling}: {message}", result.stderr
+            f"error: github.com/OpenTLV/.github: {existing}: {message}", result.stderr
         )
         self.assertIn(
             "  .github (github.com/OpenTLV/.github): incomplete: verified in "
-            "remote only, not in sibling; no runtime contract, so nothing from it "
+            "remote only, not in existing; no runtime contract, so nothing from it "
             "is ever run\n",
             result.stdout,
         )
         self.assertIn("Full integration failed: 1 of 2 scenarios", result.stderr)
 
     def test_community_checkout_of_another_repository_fails(self) -> None:
-        paths = self.workspace.make_siblings()
+        paths = self.workspace.init_submodules()
         run_git(
             "remote",
             "set-url",
@@ -477,7 +478,7 @@ class RunFullIntegrationScriptTest(unittest.TestCase):
         )
 
     def test_community_checkout_at_another_commit_fails(self) -> None:
-        paths = self.workspace.make_siblings()
+        paths = self.workspace.init_submodules()
         write_text(paths[".github"] / "newer.txt", "newer\n")
         newer = commit_all(paths[".github"], "Add a newer commit")
         self.assert_community_blocks(
@@ -489,7 +490,7 @@ class RunFullIntegrationScriptTest(unittest.TestCase):
         )
 
     def test_dirty_community_checkout_fails(self) -> None:
-        paths = self.workspace.make_siblings()
+        paths = self.workspace.init_submodules()
         write_text(paths[".github"] / "scratch.txt", "scratch\n")
         self.assert_community_blocks(
             self.protected(),
@@ -541,18 +542,20 @@ class RunFullIntegrationScriptTest(unittest.TestCase):
         run_git("push", "--quiet", str(bare), "main", cwd=source)
         self.workspace.pin({".github": revision})
 
-        # The sibling also points its hooks and file system monitor at the
+        # The submodule also points its hooks and file system monitor at the
         # community content, so any Git command that runs them would too.
-        sibling = self.workspace.make_siblings()[".github"]
-        run_git("config", "core.hooksPath", (sibling / "hooks").as_posix(), cwd=sibling)
+        existing = self.workspace.init_submodules()[".github"]
+        run_git(
+            "config", "core.hooksPath", (existing / "hooks").as_posix(), cwd=existing
+        )
         run_git(
             "config",
             "core.fsmonitor",
-            (sibling / "hooks" / "fsmonitor").as_posix(),
-            cwd=sibling,
+            (existing / "hooks" / "fsmonitor").as_posix(),
+            cwd=existing,
         )
         # An ordinary git status runs them, so the marker would detect it.
-        run_git("status", "--porcelain", cwd=sibling)
+        run_git("status", "--porcelain", cwd=existing)
         self.assertTrue(marker.exists())
         marker.unlink()
 
@@ -568,13 +571,13 @@ class RunFullIntegrationScriptTest(unittest.TestCase):
             )
         self.assertIn(
             "  .github (github.com/OpenTLV/.github): checkout-only: verified in "
-            "sibling and remote; no runtime contract, so nothing from it is ever "
+            "existing and remote; no runtime contract, so nothing from it is ever "
             "run\n",
             result.stdout,
         )
 
     def test_passed_core_smoke_gives_core_runtime_coverage(self) -> None:
-        self.workspace.make_siblings()
+        self.workspace.init_submodules()
         before = self.protected()
         result, _ = self.full("--core-smoke", "remote", "--cmake", str(self.cmake))
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -599,7 +602,7 @@ class RunFullIntegrationScriptTest(unittest.TestCase):
             stdout,
         )
         self.assertIn(
-            "  opentlv (github.com/OpenTLV/opentlv): runtime: verified in sibling "
+            "  opentlv (github.com/OpenTLV/opentlv): runtime: verified in existing "
             "and remote; the Core smoke passed\n",
             stdout,
         )
@@ -629,19 +632,19 @@ class RunFullIntegrationScriptTest(unittest.TestCase):
         self.assertIsInstance(aggregated["durations_ms"]["core-smoke"], int)
 
     def test_unavailable_core_smoke_fails_without_runtime_coverage(self) -> None:
-        self.workspace.make_siblings()
+        self.workspace.init_submodules()
         # Under the temporary directory, so the reports name it as
         # <temporary>, but never created.
         missing = self.temporary / "missing" / "cmake"
-        result, _ = self.full("--core-smoke", "sibling", "--cmake", str(missing))
+        result, _ = self.full("--core-smoke", "existing", "--cmake", str(missing))
         self.assertEqual(result.returncode, 1)
         self.assertEqual(self.smoke_report()["status"], "unavailable")
         self.assertIn(
-            "  core-smoke (sibling): unavailable (exit status 3)", result.stdout
+            "  core-smoke (existing): unavailable (exit status 3)", result.stdout
         )
         self.assertIn(
             "  opentlv (github.com/OpenTLV/opentlv): checkout-only: verified in "
-            "sibling and remote; no runtime coverage, because the Core smoke was "
+            "existing and remote; no runtime coverage, because the Core smoke was "
             "unavailable\n",
             result.stdout,
         )
@@ -662,14 +665,14 @@ class RunFullIntegrationScriptTest(unittest.TestCase):
         self.assertIn("is not a file", problem["message"])
 
     def test_failed_core_smoke_fails_the_run(self) -> None:
-        self.workspace.make_siblings()
+        self.workspace.init_submodules()
         os.environ["FAKE_SMOKE_FAIL"] = "examples-build"
         before = self.protected()
-        result, _ = self.full("--core-smoke", "sibling", "--cmake", str(self.cmake))
+        result, _ = self.full("--core-smoke", "existing", "--cmake", str(self.cmake))
         self.assertEqual(result.returncode, 1)
         self.unchanged(before)
         self.assertEqual(self.smoke_report()["status"], "failed")
-        self.assertIn("  core-smoke (sibling): failed (exit status 1)", result.stdout)
+        self.assertIn("  core-smoke (existing): failed (exit status 1)", result.stdout)
         self.assertIn("The Core smoke failed.", result.stderr)
         aggregated = self.aggregated
         self.assertEqual(aggregated["runs"][2]["outcome"], "failed")
@@ -690,7 +693,7 @@ class RunFullIntegrationScriptTest(unittest.TestCase):
     def test_earlier_aggregated_report_that_cannot_be_removed_stops_the_run(
         self,
     ) -> None:
-        self.workspace.make_siblings()
+        self.workspace.init_submodules()
         (self.output / AGGREGATED).mkdir(parents=True)
         result = run(
             "--root",
@@ -709,7 +712,7 @@ class RunFullIntegrationScriptTest(unittest.TestCase):
 
     def test_usage_errors_exit_two(self) -> None:
         for args in (
-            ("sibling",),
+            ("existing",),
             ("--root", str(self.base / "missing")),
             ("--transport", "ftp"),
             ("--core-smoke", "both"),

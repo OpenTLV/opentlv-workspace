@@ -44,8 +44,12 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
-from opentlv_workspace.bootstrap import Target
-from opentlv_workspace.checkouts import CheckoutState, CheckoutStatus, inspect_checkout
+from opentlv_workspace.checkouts import (
+    CheckoutState,
+    CheckoutStatus,
+    Target,
+    inspect_checkout,
+)
 from opentlv_workspace.git import GitError, query_git
 
 # Global options of every verification command after the inspection.
@@ -222,11 +226,16 @@ def hidden_problem(path: Path, git: Path, advice: str) -> str | None:
     )
 
 
-def change_problem(path: Path, git: Path, advice: str) -> str | None:
+def change_problem(
+    path: Path, git: Path, advice: str, *, ignore_submodules: str = "none"
+) -> str | None:
     """Return a problem if ``path`` has uncommitted changes or untracked files.
 
     Ignored files are allowed. ``advice`` follows the problem if changes are
-    found.
+    found. ``ignore_submodules`` is passed to ``git status`` and overrides
+    every ``ignore`` setting: ``none`` reports the changes of submodules,
+    and ``all`` leaves them to :func:`gitlink_problem` and to the
+    verification of each submodule checkout.
     """
     # The options override the configuration that would hide untracked
     # files or submodule changes, or add a branch line to the output.
@@ -239,7 +248,7 @@ def change_problem(path: Path, git: Path, advice: str) -> str | None:
         "--no-branch",
         "--no-renames",
         "--untracked-files=all",
-        "--ignore-submodules=none",
+        f"--ignore-submodules={ignore_submodules}",
     )
     if result.returncode != 0:
         return _failed("status", result.returncode)
@@ -261,6 +270,37 @@ def change_problem(path: Path, git: Path, advice: str) -> str | None:
         if part
     )
     return f"has uncommitted changes: {found}, such as {entries[0][3:]!r}; {advice}"
+
+
+def gitlink_problem(path: Path, git: Path, advice: str) -> str | None:
+    """Return a problem if the index of ``path`` differs from ``HEAD``.
+
+    The comparison overrides every submodule ``ignore`` setting, so a staged
+    Gitlink change is reported even where ``git status`` hides it. Changes
+    in submodule work trees are not compared. ``advice`` follows the problem.
+    """
+    result = _query(
+        git,
+        path,
+        "diff-index",
+        "--cached",
+        "--name-only",
+        "-z",
+        "--no-renames",
+        "--ignore-submodules=none",
+        "HEAD",
+        "--",
+    )
+    if result.returncode != 0:
+        return _failed("diff-index", result.returncode)
+    staged = _entries(result.stdout)
+    if not staged:
+        return None
+    return (
+        f"has staged changes against HEAD: {_count(len(staged), 'path')}, such "
+        f"as {staged[0]!r}; Gitlink changes count even where an ignore "
+        f"setting hides them from git status; {advice}"
+    )
 
 
 def _query(git: Path, path: Path, *args: str) -> subprocess.CompletedProcess[str]:

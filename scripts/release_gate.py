@@ -10,7 +10,7 @@ the GitHub API, and the reports of the downloaded artifacts. The reports
 are checked with the independent report oracles of tests/support.py in the
 checkout of this script and with the checks of full integration. If
 everything passes, it writes one release snapshot per Full integration
-run, snapshot-remote.json and snapshot-sibling.json, by default to
+run, snapshot-remote.json and snapshot-existing.json, by default to
 build/release/ in the candidate checkout.
 
 The script contacts no server and changes no checkout. It writes only the
@@ -28,7 +28,6 @@ import importlib.util
 import sys
 from pathlib import Path
 
-from opentlv_workspace.manifest import revision_problem
 from opentlv_workspace.provenance import write_report
 from opentlv_workspace.release_gate import (
     Oracles,
@@ -37,6 +36,7 @@ from opentlv_workspace.release_gate import (
     required_jobs,
     snapshot_name,
 )
+from opentlv_workspace.submodules import revision_problem
 
 DEFAULT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_OUTPUT = Path("build") / "release"

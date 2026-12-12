@@ -83,7 +83,7 @@ not ignore.
 | `pymarkdown` | Markdown | Rejects Markdown style violations |
 | `ruff-check` | Python | Rejects syntax errors and lint violations |
 | `ruff-format` | Python | Formats the file |
-| `check-inventory` | `repositories.toml`, `opentlv.code-workspace`, `integration.toml`, and Python under `scripts/` | Runs `python scripts/check_inventory.py`, which rejects inventory rule violations, editor roots that do not match the inventory, and invalid or inconsistent integration pins. See [inventory validation](inventory.md#validation) and [manifest validation](integration.md#validation) |
+| `check-layout` | Every commit | Runs `python scripts/check_layout.py`, which rejects `.gitmodules` rule violations, missing or extra Gitlinks, invalid pins, and editor roots that do not match the submodules, all as staged in the index. It always runs, because the staged file list omits Gitlink-only changes under `ignore = all`. See [layout validation](layout.md#validation) |
 | `reuse` | Whole repository | Rejects files without copyright or license information, invalid license identifiers, and missing or unused license texts. See [licensing metadata](licensing.md) |
 
 A hook that modifies a file fails the run. Review the change, stage it, and
@@ -120,7 +120,7 @@ and Python version; see [continuous integration](ci.md#test-matrix).
   `charset-normalizer`, so the check needs no system packages on any
   platform.
 - The workspace tests use the standard library `unittest` module, so they
-  add no contributor tool pins. The `check-inventory` hook runs with the
+  add no contributor tool pins. The `check-layout` hook runs with the
   Python of the active environment, which is the interpreter the
   contributor created the environment with.
 
@@ -141,12 +141,12 @@ The commands need network access only to download the locked wheels from
 PyPI. The hooks run offline. The `PR` workflow runs these commands; see
 [continuous integration](ci.md).
 
-The [test matrix](ci.md#test-matrix) runs the inventory check and the
+The [test matrix](ci.md#test-matrix) runs the layout check and the
 workspace tests with the selected interpreter. These checks need no
 contributor tools, so they also run outside the virtual environment:
 
 ```sh
-python scripts/check_inventory.py
+python scripts/check_layout.py
 python scripts/run_tests.py --python <version>
 ```
 

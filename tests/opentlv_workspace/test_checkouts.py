@@ -12,16 +12,15 @@ from pathlib import Path
 from unittest import mock
 
 from opentlv_workspace import checkouts
-from opentlv_workspace.bootstrap import Plan, Target
 from opentlv_workspace.checkouts import (
     CheckoutState,
     CheckoutStatus,
+    Target,
     inspect_checkout,
-    inspect_checkouts,
 )
-from opentlv_workspace.git import Git, query_git
-from opentlv_workspace.inventory import Repository
-from opentlv_workspace.remotes import REDACTED_REMOTE, Transport, parse_remote
+from opentlv_workspace.git import query_git
+from opentlv_workspace.remotes import REDACTED_REMOTE, parse_remote
+from opentlv_workspace.submodules import Repository
 from tests.support import (
     SYSTEM_GIT,
     isolate_git,
@@ -372,32 +371,6 @@ class InspectCheckoutTest(unittest.TestCase):
         assert diagnostic is not None
         self.assertEqual(diagnostic.source, "github.com/OpenTLV/opentlv")
         self.assertEqual(diagnostic.location, str(self.target().path))
-
-    def test_inspect_checkouts_keeps_inventory_order(self) -> None:
-        make_checkout(
-            self.parent / ".github", origin="git@github.com:OpenTLV/.github.git"
-        )
-        plan = Plan(
-            self.parent / "host",
-            self.parent,
-            Transport.HTTPS,
-            Git(self.git, "test"),
-            (
-                Target(GITHUB, self.parent / ".github", "unused"),
-                self.target(),
-                Target(
-                    Repository("github.com", "OpenTLV", "zz", "zz"),
-                    self.parent / "zz",
-                    "unused",
-                ),
-            ),
-        )
-        write_text(self.parent / "zz", "")
-        statuses = inspect_checkouts(plan)
-        self.assertEqual(
-            [status.state for status in statuses],
-            [CheckoutState.EXISTING, CheckoutState.MISSING, CheckoutState.CONFLICT],
-        )
 
 
 if __name__ == "__main__":
