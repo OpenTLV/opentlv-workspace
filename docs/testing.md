@@ -95,8 +95,8 @@ Test modules follow these rules:
 ## Fixture conventions
 
 Tests build every input they need in a temporary directory and never read
-or change files outside it, including the host checkout, sibling
-checkouts, and the contributor's home directory.
+or change files outside it, including the host checkout, its
+submodules, and the contributor's home directory.
 
 - **Temporary directories.** Create one with `tempfile.TemporaryDirectory()`
   in `setUp`, register its cleanup with `self.addCleanup`, and call
@@ -104,23 +104,24 @@ checkouts, and the contributor's home directory.
   not mistaken for an alias.
 - **Text files.** Write them with `write_text()`, which uses UTF-8 and LF
   line endings on every platform.
-- **Inventories, editor workspaces, and manifests.** Render them with
-  `inventory_text()`, `workspace_text()`, and `manifest_text()`,
-  starting from `VALID_ENTRIES` and `VALID_PINS`, or from
-  `entry(**overrides)` and `pin(**overrides)` for a single changed field,
-  so that the test does not depend on the current list of managed
-  repositories or their pinned revisions. `pins_for()` pins every entry of
-  a changed inventory. The revisions in `VALID_PINS` are synthetic. The
-  only exception is a test whose purpose is to validate the real
-  `repositories.toml`, `opentlv.code-workspace`, and `integration.toml`,
-  such as the checks that the real inventory is valid and matches the
-  editor workspace and the manifest, or
-  that `scripts/bootstrap.py --dry-run` accepts it. Such a test reads the
-  real files without changing them or copies them into its temporary
-  directory, and never inspects the contributor's sibling checkouts.
-- **Host checkouts.** `make_host()` creates a host with an inventory and an
-  editor workspace, and `copy_scripts()` copies the current `scripts/`
-  into it for tests that run a script.
+- **Submodule declarations and editor workspaces.** Render them with
+  `gitmodules_text()` and `workspace_text()`, starting from
+  `VALID_ENTRIES` and `VALID_REVISIONS`, or from `entry(**overrides)` for a
+  single changed field, so that the test does not depend on the current
+  list of managed repositories or their pinned revisions. The revisions in
+  `VALID_REVISIONS` are synthetic. The only exception is a test whose
+  purpose is to validate the real `.gitmodules`, Gitlinks, and
+  `opentlv.code-workspace`, such as the checks that the real layout is
+  valid, that every managed repository has a runtime contract, and that
+  full integration passes for exactly the managed repositories. Such a test
+  reads the real files and Git objects without changing them, and never
+  inspects the contributor's submodule checkouts.
+- **Host checkouts.** `make_host()` creates a host repository whose index
+  holds `.gitmodules`, an editor workspace, and one Gitlink per entry,
+  without a commit, and `set_gitlinks()` stages other Gitlinks.
+  `break_submodules()` commits a `.gitmodules` that the layout check
+  rejects. `copy_scripts()` copies the current `scripts/` into a host for
+  tests that run a script.
 - **Git isolation.** A test that runs Git, directly or through the code
   under test, calls `isolate_git(self, directory)` in `setUp` before any
   Git command. It removes the contributor's `GIT_*` variables, ignores the
@@ -137,10 +138,11 @@ checkouts, and the contributor's home directory.
   `git@<host>:<owner>/<name>.git` from those bare repositories. HTTPS and
   Git protocol remotes are always refused, so no test contacts a server.
 - **Pinned workspaces.** `make_pinned_workspace()` creates a remote for
-  each of `VALID_ENTRIES` and a committed host whose manifest pins their
-  commits. Its `make_siblings()` clones the sibling checkouts, and `pin()`
-  commits a manifest with other pins, such as an unknown commit or a
-  branch.
+  each of `VALID_ENTRIES` and a committed host whose Gitlinks pin their
+  commits. Its `init_submodules()` initializes the submodules as a
+  contributor does, with a URL rewrite from HTTPS to the fixture SSH
+  remotes that applies to that command only, and `pin()` commits other
+  Gitlinks, such as an unknown commit.
 - **Checking for changes.** Take a `snapshot()` or `tree()` of a directory
   before and after the code under test, and compare them to prove that
   nothing was created, removed, or changed. Run a script with `python -B`
@@ -162,8 +164,8 @@ The suite has no line coverage threshold. Instead, every change to
 `scripts/` keeps these expectations in the same pull request:
 
 - Each public function and each script has tests for its successful paths
-  and for every documented failure, such as an invalid inventory, a missing
-  Git, a conflicting checkout, or a failed clone.
+  and for every documented failure, such as an invalid `.gitmodules`, a
+  missing Git, an uninitialized submodule, or a failed fetch.
 - Each diagnostic that a script can print is triggered by at least one test
   that checks the message and the exit status.
 - Code that must not change files, such as inspection, dry runs, and
@@ -182,9 +184,8 @@ that leaves a gap records it, and the follow-up issue, in the pull request.
 Pinned integration was implemented in [#9], *Implement pinned repository
 integration*. Its tests were added in the same pull requests as the code,
 and the suite contains no placeholders for them. Full integration, the
-Core smoke, the aggregated report, and the pinned sibling checkouts of the
-Full integration workflow belong to [#10] and are tested as described
-below.
+Core smoke, and the aggregated report belong to [#10], and the submodule
+layout to [#112], and they are tested as described below.
 
 Every area below has positive and negative tests. The module tests call
 the code directly, and `tests/test_check_integration.py` runs
@@ -193,10 +194,10 @@ would:
 
 | Area | Required coverage | Tests |
 | --- | --- | --- |
-| Manifest and pins | A valid manifest is accepted. A manifest that names a repository outside the inventory, misses one, pins one twice or in another spelling, or has a malformed, abbreviated, mutable, or missing revision is rejected with a diagnostic. | `test_manifest.py`. `test_check_inventory.py` and `test_check_integration.py` run the scripts with a branch as pin. |
-| Checkout selection | The sibling scenario and the isolated remote checkout scenario each resolve exactly the managed repositories that the manifest pins. | `test_selection.py`. `test_check_integration.py` checks that both scenarios report the same evidence for the same pins. |
+| Submodule layout and pins | A valid `.gitmodules` with its Gitlinks is accepted from the index and from a commit. An unknown section or key, a missing, repeated, or wrong `ignore`, a path outside `repos/` or not equal to the name, a non-canonical URL, the host repository, a duplicate, an unsorted entry, a missing or extra Gitlink, a merge conflict, and an invalid revision are rejected with a diagnostic. A local `ignore` setting and the work tree change nothing. | `test_submodules.py` and `test_consistency.py`. `test_check_layout.py` runs the script on the index and on a commit, and `test_check_integration.py` with an invalid `.gitmodules`. |
+| Checkout selection | The existing scenario and the isolated remote checkout scenario each resolve exactly the managed repositories that `HEAD` pins, never the index. The existing scenario reports an uninitialized or deinitialized submodule and never initializes one. | `test_selection.py`. `test_check_integration.py` checks that both scenarios report the same evidence for the same pins. |
 | Verification | A checkout with the wrong `origin`, uncommitted changes, or a revision other than the pinned one fails, and the failure names the repository and the reason. | `test_verification.py`, also for hidden changes and failing Git commands, and `test_check_integration.py`. |
-| Non-destructive behavior | A snapshot before and after shows that no developer checkout or remote was changed, including on failure, and that no hook or file system monitor from the configuration ran. | `test_selection.py`, `test_verification.py`, `test_provenance.py`, and `test_check_integration.py`. |
+| Non-destructive behavior | A snapshot before and after shows that no submodule checkout or remote was changed, including on failure, and that no hook or file system monitor from the configuration ran. | `test_selection.py`, `test_verification.py`, `test_provenance.py`, and `test_check_integration.py`. |
 | Cleanup | The remote scenario removes its temporary directory after success and failure, including read-only files and links, and names the directory if it cannot be removed. | `test_selection.py`. `test_check_integration.py` points the system temporary directory of the script into the test directory and checks that it is empty after every run. |
 | Reports | A report records the workspace revision as execution identity and the actual revision of each repository, follows the [report format](integration.md#report-format) for both scenarios and for failed runs, is deterministic, and contains no absolute path or credential. | `test_provenance.py` and `test_check_integration.py`. |
 | Offline | No test contacts a server. | `test_support.py`. `test_check_integration.py` runs the remote scenario with the default HTTPS transport, which the isolated Git refuses before it connects. |
@@ -226,11 +227,11 @@ format independently of `scripts/opentlv_workspace/full_report.py`:
 | Area | Required coverage | Tests |
 | --- | --- | --- |
 | Scenario orchestration | Both scenarios run in order, each with its own report, and a failed scenario neither stops nor changes the other. Each rule that rejects evidence, including a passed report with a failed check and matching reports that miss a pinned repository, each difference between the reports, and pins that cannot be resolved fail the run. | `test_full_integration.py` runs the orchestration against a fake check that writes chosen reports and exit statuses. |
-| End to end | Passing scenarios, a failed sibling or remote scenario, missing siblings, a dirty workspace, a manifest that pins a branch, and reports that cannot be written give the documented exit status and outcomes. A passed, failed, and unavailable Core smoke with the fake CMake gives the documented exit status and coverage, and an aggregated report of an earlier run that cannot be removed stops the run. Repeated runs replace a stale report and write the same reports and the same aggregated report except for its durations, and no checkout or remote changes. | `test_run_full_integration.py` runs `scripts/run_full_integration.py` against the pinned fixtures and the fake CMake and checks every report with `report_violations()`, `smoke_report_violations()`, and `full_report_violations()`. |
-| Coverage | Every managed repository has a runtime contract, and only Core has a runtime check. A scenario counts as verifying a checkout only with accepted evidence and a verified entry at the pin, a repository without a contract fails the run, and Core gets runtime coverage only from an accepted passed smoke on a checkout that both scenarios verified. | `test_coverage.py` checks the contracts against `repositories.toml`. `test_full_integration.py` checks the coverage of fake reports. |
+| End to end | Passing scenarios, a failed existing or remote scenario, uninitialized submodules, a dirty workspace, an invalid `.gitmodules`, and reports that cannot be written give the documented exit status and outcomes. A passed, failed, and unavailable Core smoke with the fake CMake gives the documented exit status and coverage, and an aggregated report of an earlier run that cannot be removed stops the run. Repeated runs replace a stale report and write the same reports and the same aggregated report except for its durations, and no checkout or remote changes. | `test_run_full_integration.py` runs `scripts/run_full_integration.py` against the pinned fixtures and the fake CMake and checks every report with `report_violations()`, `smoke_report_violations()`, and `full_report_violations()`. |
+| Coverage | Every managed repository has a runtime contract, and only Core has a runtime check. A scenario counts as verifying a checkout only with accepted evidence and a verified entry at the pin, a repository without a contract fails the run, and Core gets runtime coverage only from an accepted passed smoke on a checkout that both scenarios verified. | `test_coverage.py` checks the contracts against the real `.gitmodules`. `test_full_integration.py` checks the coverage of fake reports. |
 | Core smoke evidence | A requested smoke runs once after both scenarios, also after they fail, and its old report is removed first. Passed, failed, and unavailable reports in the documented format are accepted with the matching exit status. A missing, unreadable, malformed, or contradictory report, another scenario, a Core checkout other than the pin, and a workspace revision other than that of the scenarios are rejected, and only a passed smoke lets the run pass. | `test_full_integration.py` runs the orchestration against a fake smoke and checks fixture smoke reports with `smoke_report_violations()`. |
 | Aggregated report | Passing runs with and without the smoke, failed, rejected, unavailable, and stale evidence, unresolved pins, and runs that did not start give the documented status, runs, actual revisions, coverage, and problems. A rejected report is named but contributes nothing else, paths are redacted, and the same evidence gives the same report except for the durations. | `test_full_report.py`, and `test_support.py` for `full_report_violations()` itself. |
-| Community checkout | A community checkout of another repository, at another commit, or with an untracked file fails full integration while Core still passes. A pinned community commit with scripts, a workflow, build files, and hooks that the sibling's Git configuration runs leaves no trace of running, and no checkout changes. | `test_run_full_integration.py` |
+| Community checkout | A community checkout of another repository, at another commit, or with an untracked file fails full integration while Core still passes. A pinned community commit with scripts, a workflow, build files, and hooks that the submodule's Git configuration runs leaves no trace of running, and no checkout changes. | `test_run_full_integration.py` |
 
 The [Core smoke](integration.md#core-smoke) has two test modules. They run
 the smoke against a fake CMake and CTest from `make_fake_cmake()` and
@@ -245,17 +246,15 @@ format independently of `scripts/opentlv_workspace/core_smoke.py`.
 | --- | --- | --- |
 | Commands and toolchain | The steps run the documented Core README commands in order, in the documented directories, without variables that select another package or installation. CMake is found on `PATH` or with `--cmake`, CTest must be next to it, and a CMake older than 3.15 or without a version is rejected. | `test_core_smoke.py` |
 | Fail-closed steps | A failed, hung, or unstartable command, a package found outside the installation prefix, a missing or extra example test, a failing example, and wrong example output each fail their step, and the steps after it do not run. | `test_core_smoke.py` |
-| Evidence | Both scenarios pass with a verified Core checkout and leave it unchanged. A missing or moved sibling is never built, a step that changes the source fails the smoke, a dirty workspace fails it while the steps still run, a manifest without a Core pin fails, and missing CMake gives `unavailable` only when every check passed. Repeated runs write the same report, every temporary directory is removed, and no report or log contains an absolute path of the test. | `test_core_smoke.py` |
-| End to end | A passing smoke exits with `0`, a failed step or a missing sibling with `1` and the end of the step's log, a usage error with `2`, and missing CMake with `3`. A report that cannot be written exits with `1`, and the default output is under the ignored `build/` directory. | `test_run_core_smoke.py` runs `scripts/run_core_smoke.py` against the pinned fixtures and the fake CMake. |
+| Evidence | Both scenarios pass with a verified Core checkout and leave it unchanged. An uninitialized or moved submodule is never built, a step that changes the source fails the smoke, a dirty workspace fails it while the steps still run, submodules without a Core pin fail, and missing CMake gives `unavailable` only when every check passed. Repeated runs write the same report, every temporary directory is removed, and no report or log contains an absolute path of the test. | `test_core_smoke.py` |
+| End to end | A passing smoke exits with `0`, a failed step or an uninitialized submodule with `1` and the end of the step's log, a usage error with `2`, and missing CMake with `3`. A report that cannot be written exits with `1`, and the default output is under the ignored `build/` directory. | `test_run_core_smoke.py` runs `scripts/run_core_smoke.py` against the pinned fixtures and the fake CMake. |
 
-[Pinned sibling checkouts](integration.md#pinned-sibling-checkouts) have
-two test modules. They fetch the pins from the fixture remotes:
+The workspace as a whole has one end-to-end test module. It serves a
+fixture remote for every repository of the real `.gitmodules`:
 
 | Area | Required coverage | Tests |
 | --- | --- | --- |
-| Checkouts | Each pinned commit is checked out detached at its sibling path with the canonical `origin`, and the sibling scenario accepts the result. A failed checkout is kept and does not stop the next repository. The host checkout and the remotes do not change. | `test_pinned_siblings.py` |
-| Existing paths | An existing checkout, file, or directory, or a path that cannot be inspected, is reported, every such path is named, no Git command runs, and nothing changes. | `test_pinned_siblings.py` |
-| End to end | A fixture remote for every entry in the repository inventory supplies a pinned sibling and an isolated remote checkout. Full integration verifies both, and the release snapshot records each pin and its checkout coverage. An existing sibling, a refused HTTPS fetch, and an invalid manifest exit with `1`, and a usage error with `2`. | `test_checkout_pinned_siblings.py` runs the checkout, Full integration, and snapshot commands. |
+| End to end | A host commit that pins every managed repository passes the layout check of the commit, initializes its submodules at the pins with the host left clean, passes Full integration in both scenarios, and gets a release snapshot that records each pin and its checkout coverage. Without initialized submodules, only the existing scenario fails, every submodule is named with the command that initializes it, and none is initialized. | `test_workspace_end_to_end.py` runs the scripts in the order of the hosted workflow. |
 
 The [release snapshot](integration.md#release-snapshot) of [#96] has two
 test modules. Their aggregated reports are written out from the documented
@@ -267,7 +266,7 @@ snapshot is written out in the test instead of built by the code:
 | Evidence | Passed reports with and without the smoke, from any platform, transport, and durations, and reports that full integration writes are accepted. A failed run, another workspace revision, tampered, missing, repeated, or reordered pins, a scenario or smoke that did not pass, incomplete coverage, an unknown contract, listed problems, another schema or version, unknown or missing keys, a repeated JSON key, NaN, and malformed options, platforms, or durations are rejected. | `test_snapshot.py` |
 | Generation | The snapshot binds the candidate revision, its pins, and the digest of each report. The same candidate and reports give the same bytes from another clone and in any order, and only the digest changes for a new report. A wrong `--revision`, a dirty candidate, changed or invalid pins, no, repeated, or ambiguous reports, missing Git, and an output that is a tracked file, also in `build/`, an untracked path, the Git directory, the checkout, or an evidence file write no snapshot, and the candidate checkout does not change. An ignored output and one outside the checkout are accepted. | `test_snapshot.py` |
 | Verification | A generated snapshot verifies. A tampered pin, workspace revision, digest, coverage, or key, other evidence, a moved candidate, and an unreadable, malformed, other-version, or non-canonical snapshot fail, and the candidate checkout does not change. | `test_snapshot.py` |
-| End to end | `generate` writes the default snapshot under the ignored `build/` directory, again with the same bytes, and `verify` accepts it. A wrong revision and `--output integration.toml` or `--output README.md` write nothing and leave the checkout unchanged, an unwritable output and a tampered snapshot exit with `1`, and usage errors with `2`. | `test_release_snapshot.py` runs `scripts/release_snapshot.py` against a fixture candidate. |
+| End to end | `generate` writes the default snapshot under the ignored `build/` directory, again with the same bytes, and `verify` accepts it. A wrong revision and `--output .gitmodules` or `--output README.md` write nothing and leave the checkout unchanged, an unwritable output and a tampered snapshot exit with `1`, and usage errors with `2`. | `test_release_snapshot.py` runs `scripts/release_snapshot.py` against a fixture candidate. |
 
 The [release gate](ci.md#release-gate) of [#97] has two test modules. Its
 fixture evidence is the six artifacts of a release run, written out from
@@ -312,8 +311,8 @@ suite does not exercise:
   [Core smoke validation](integration.md#platforms-and-validation).
 - **Other Git versions and object formats.** The suite runs with the Git
   of each platform, recorded in the [validation record](#validation-record).
-  SHA-256 repositories are rejected by manifest validation and never
-  created.
+  SHA-256 object names are rejected by pin validation, and SHA-256
+  repositories are never created.
 
 ## Hosted CI
 
@@ -347,11 +346,11 @@ The tests and the code under test handle these platform differences:
 | Execute permission | Linux and macOS require the execute bit. Windows has none, so any regular file named `git.exe` qualifies | `test_git.py`, on Linux and macOS only |
 | Symbolic links | A checkout path that is a symbolic link is reported as an alias | `test_checkouts.py`. On Windows the test runs only if the account may create symbolic links |
 | Junctions | A Windows directory junction is reported as an alias | `test_checkouts.py`, on Windows only |
-| Case-insensitive file systems | A checkout whose name differs from the inventory only in case is reported as a conflict where the file system finds it, and as missing where it does not | `test_checkouts.py` checks whichever applies. The default file systems of Windows and macOS are case-insensitive; Linux file systems are usually case-sensitive |
+| Case-insensitive file systems | A checkout whose name differs from its submodule path only in case is reported as a conflict where the file system finds it, and as missing where it does not | `test_checkouts.py` checks whichever applies. The default file systems of Windows and macOS are case-insensitive; Linux file systems are usually case-sensitive |
 | Removing temporary checkouts | Git writes pack files read-only, which Windows refuses to delete until they are made writable. Links inside the directory are removed without following them | `test_selection.py`. The link test uses a symbolic link, or a directory junction on Windows without the symbolic link privilege |
 | Temporary directory aliases | On macOS, the temporary directory is under `/var`, a symbolic link to `/private/var`. Tests resolve their temporary directory before use, so it is not mistaken for an alias | Every test that inspects checkouts |
 | Line endings and encoding | Fixtures are written as UTF-8 with LF line endings, and Git output is read as UTF-8 | `tests/support.py` |
-| Fake SSH command and Git hook | Both run through Git, which on Windows uses its bundled shell, so the same fixtures work on every platform | `test_bootstrap.py`, `test_support.py` |
+| Fake SSH command and Git hook | Both run through Git, which on Windows uses its bundled shell, so the same fixtures work on every platform | `test_selection.py`, `test_support.py` |
 
 ## Expected skips
 
@@ -462,3 +461,4 @@ Python version that the matrix does not cover.
 [#10]: https://github.com/OpenTLV/opentlv-workspace/issues/10
 [#96]: https://github.com/OpenTLV/opentlv-workspace/issues/96
 [#97]: https://github.com/OpenTLV/opentlv-workspace/issues/97
+[#112]: https://github.com/OpenTLV/opentlv-workspace/issues/112

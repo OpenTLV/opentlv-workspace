@@ -3,7 +3,7 @@
 
 """Run full integration: check both pinned integration scenarios.
 
-Runs scripts/check_integration.py for the sibling scenario and then for
+Runs scripts/check_integration.py for the existing scenario and then for
 the remote scenario, as described in the "Full integration" section of
 docs/integration.md. Each check prints its own results and writes its
 provenance report to build/integration/full/<scenario>.json in the host
@@ -56,7 +56,7 @@ DEFAULT_ROOT = Path(__file__).resolve().parent.parent
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
-            "Check the sibling and the remote pinned integration scenarios "
+            "Check the existing and the remote pinned integration scenarios "
             "and their provenance reports, optionally run the Core smoke, "
             "and write an aggregated report. Existing checkouts are never "
             "changed."
@@ -76,7 +76,7 @@ def main(argv: list[str] | None = None) -> int:
         choices=[scenario.value for scenario in Scenario],
         metavar="SCENARIO",
         help=(
-            "also run the Core smoke in this scenario, sibling or remote, "
+            "also run the Core smoke in this scenario, existing or remote, "
             "after both scenarios (default: do not run it)"
         ),
     )

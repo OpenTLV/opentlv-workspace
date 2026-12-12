@@ -28,23 +28,22 @@ from opentlv_workspace.core_smoke import (
     run_steps,
     smoke_commands,
 )
-from opentlv_workspace.inventory import Repository
 from opentlv_workspace.provenance import render_report
 from opentlv_workspace.remotes import Transport
 from opentlv_workspace.selection import Component, Scenario
+from opentlv_workspace.submodules import Repository
 from opentlv_workspace.verification import Outcome
 from tests.support import (
     SYSTEM_GIT,
     VALID_ENTRIES,
-    VALID_PINS,
+    break_submodules,
     commit_all,
     fake_toolchain_commands,
-    inventory_text,
+    gitmodules_text,
     isolate_git,
     make_executable,
     make_fake_cmake,
     make_pinned_workspace,
-    manifest_text,
     run_git,
     smoke_report_violations,
     snapshot,
@@ -379,10 +378,10 @@ class CollectSmokeTest(TemporaryTest):
         self.assertEqual(os.listdir(self.temporary), [])
         return evidence, report
 
-    def test_sibling_smoke_passes_without_changing_the_checkouts(self) -> None:
-        self.workspace.make_siblings()
+    def test_existing_smoke_passes_without_changing_the_checkouts(self) -> None:
+        self.workspace.init_submodules()
         before = snapshot(self.workspace.parent)
-        evidence, report = self.collect(Scenario.SIBLING)
+        evidence, report = self.collect(Scenario.EXISTING)
         self.assertEqual(evidence.status, SmokeStatus.PASSED, evidence.diagnostics)
         self.assertEqual(snapshot(self.workspace.parent), before)
         self.assertEqual(report["status"], "passed")
@@ -426,15 +425,15 @@ class CollectSmokeTest(TemporaryTest):
         self.assertEqual(Path(configure[2][1]).name, "opentlv")
 
     def test_repeated_runs_write_the_same_report(self) -> None:
-        self.workspace.make_siblings()
-        first = render_report(self.collect(Scenario.SIBLING)[1])
-        second = render_report(self.collect(Scenario.SIBLING)[1])
+        self.workspace.init_submodules()
+        first = render_report(self.collect(Scenario.EXISTING)[1])
+        second = render_report(self.collect(Scenario.EXISTING)[1])
         self.assertEqual(first, second)
 
     def test_missing_cmake_makes_the_smoke_unavailable(self) -> None:
-        self.workspace.make_siblings()
+        self.workspace.init_submodules()
         evidence, report = self.collect(
-            Scenario.SIBLING, toolchain=None, cmake=self.tmp / "missing" / "cmake"
+            Scenario.EXISTING, toolchain=None, cmake=self.tmp / "missing" / "cmake"
         )
         self.assertEqual(evidence.status, SmokeStatus.UNAVAILABLE)
         self.assertEqual(report["status"], "unavailable")
@@ -445,18 +444,18 @@ class CollectSmokeTest(TemporaryTest):
         self.assertFalse((self.output / "logs").exists())
 
     def test_old_cmake_makes_the_smoke_unavailable(self) -> None:
-        self.workspace.make_siblings()
+        self.workspace.init_submodules()
         os.environ["FAKE_SMOKE_VERSION"] = "cmake version 3.10.2"
         cmake = make_fake_cmake(self.tmp / "old")
-        evidence, report = self.collect(Scenario.SIBLING, toolchain=None, cmake=cmake)
+        evidence, report = self.collect(Scenario.EXISTING, toolchain=None, cmake=cmake)
         self.assertEqual(evidence.status, SmokeStatus.UNAVAILABLE)
         self.assertIn("older than 3.15", report["problems"][0]["message"])
 
     def test_unavailable_smoke_with_a_failed_check_fails(self) -> None:
-        # The sibling Core checkout is missing, so the smoke fails although
+        # The Core submodule is not initialized, so the smoke fails although
         # it could not have run anyway.
         evidence, report = self.collect(
-            Scenario.SIBLING, toolchain=None, cmake=self.tmp / "missing" / "cmake"
+            Scenario.EXISTING, toolchain=None, cmake=self.tmp / "missing" / "cmake"
         )
         self.assertEqual(evidence.status, SmokeStatus.FAILED)
         self.assertEqual(report["repository"]["status"], "failed")
@@ -465,22 +464,22 @@ class CollectSmokeTest(TemporaryTest):
             ["cmake", "github.com/OpenTLV/opentlv"],
         )
 
-    def test_sibling_at_another_commit_is_never_built(self) -> None:
-        paths = self.workspace.make_siblings()
+    def test_submodule_at_another_commit_is_never_built(self) -> None:
+        paths = self.workspace.init_submodules()
         write_text(paths["opentlv"] / "extra.txt", "x\n")
         commit_all(paths["opentlv"], "Move away from the pin")
         record = self.tmp / "record.jsonl"
         os.environ["FAKE_SMOKE_RECORD"] = str(record)
-        evidence, report = self.collect(Scenario.SIBLING)
+        evidence, report = self.collect(Scenario.EXISTING)
         self.assertEqual(evidence.status, SmokeStatus.FAILED)
         self.assertEqual(report["repository"]["checks"]["revision"], "failed")
         self.assertFalse(record.exists())
         self.assertTrue(all(step["outcome"] == "not-run" for step in report["steps"]))
 
     def test_step_that_changes_the_source_fails_the_smoke(self) -> None:
-        paths = self.workspace.make_siblings()
+        paths = self.workspace.init_submodules()
         os.environ["FAKE_SMOKE_TOUCH"] = "generated.txt"
-        evidence, report = self.collect(Scenario.SIBLING)
+        evidence, report = self.collect(Scenario.EXISTING)
         self.assertEqual(evidence.status, SmokeStatus.FAILED)
         self.assertFalse(report["source_unchanged"])
         self.assertTrue(all(step["outcome"] == "passed" for step in report["steps"]))
@@ -491,9 +490,9 @@ class CollectSmokeTest(TemporaryTest):
         self.assertTrue((paths["opentlv"] / "generated.txt").exists())
 
     def test_failed_step_fails_the_smoke(self) -> None:
-        self.workspace.make_siblings()
+        self.workspace.init_submodules()
         os.environ["FAKE_SMOKE_FAIL"] = "examples-build"
-        evidence, report = self.collect(Scenario.SIBLING)
+        evidence, report = self.collect(Scenario.EXISTING)
         self.assertEqual(evidence.status, SmokeStatus.FAILED)
         self.assertEqual(
             [step["outcome"] for step in report["steps"]],
@@ -514,47 +513,43 @@ class CollectSmokeTest(TemporaryTest):
         self.assertTrue(report["source_unchanged"])
 
     def test_dirty_workspace_fails_but_the_smoke_still_runs(self) -> None:
-        self.workspace.make_siblings()
+        self.workspace.init_submodules()
         write_text(self.host / "untracked.txt", "x\n")
-        evidence, report = self.collect(Scenario.SIBLING)
+        evidence, report = self.collect(Scenario.EXISTING)
         self.assertEqual(evidence.status, SmokeStatus.FAILED)
         self.assertEqual(report["workspace"]["status"], "failed")
         self.assertTrue(all(step["outcome"] == "passed" for step in report["steps"]))
 
     def test_logs_of_an_earlier_run_are_removed(self) -> None:
-        self.workspace.make_siblings()
+        self.workspace.init_submodules()
         stale = self.output / "logs" / "examples-output.log"
         stale.parent.mkdir(parents=True)
         write_text(stale, "stale\n")
         os.environ["FAKE_SMOKE_FAIL"] = "configure"
-        self.collect(Scenario.SIBLING)
+        self.collect(Scenario.EXISTING)
         self.assertFalse(stale.exists())
 
-    def test_manifest_without_core_fails(self) -> None:
+    def test_submodules_without_core_fail(self) -> None:
         entries = [item for item in VALID_ENTRIES if item["name"] != "opentlv"]
-        pins = [item for item in VALID_PINS if item["name"] != "opentlv"]
-        write_text(self.host / "repositories.toml", inventory_text(entries))
+        run_git("rm", "--cached", "--quiet", "repos/opentlv", cwd=self.host)
+        write_text(self.host / ".gitmodules", gitmodules_text(entries))
         write_text(self.host / "opentlv.code-workspace", workspace_text(entries))
-        write_text(self.host / "integration.toml", manifest_text(pins))
         commit_all(self.host, "Drop Core")
-        evidence, report = self.collect(Scenario.SIBLING)
+        evidence, report = self.collect(Scenario.EXISTING)
         self.assertEqual(evidence.status, SmokeStatus.FAILED)
         self.assertIsNone(report["repository"])
         self.assertEqual(
             report["problems"][-1]["message"],
-            "the manifest pins no github.com/OpenTLV/opentlv, so the smoke has no "
+            "the Gitlinks pin no github.com/OpenTLV/opentlv, so the smoke has no "
             "Core source",
         )
 
-    def test_invalid_manifest_fails_without_a_repository(self) -> None:
-        pins = [dict(item) for item in VALID_PINS]
-        pins[1]["revision"] = "main"
-        write_text(self.host / "integration.toml", manifest_text(pins))
-        commit_all(self.host, "Pin a branch")
-        evidence, report = self.collect(Scenario.SIBLING)
+    def test_invalid_submodules_fail_without_a_repository(self) -> None:
+        break_submodules(self.host)
+        evidence, report = self.collect(Scenario.EXISTING)
         self.assertEqual(evidence.status, SmokeStatus.FAILED)
         self.assertIsNone(report["repository"])
-        self.assertEqual(report["problems"][0]["source"], "integration.toml")
+        self.assertEqual(report["problems"][0]["source"], ".gitmodules")
         self.assertEqual(
             report["workspace"]["revision"],
             run_git("rev-parse", "HEAD", cwd=self.host).strip(),

@@ -32,7 +32,7 @@ from tests.opentlv_workspace.test_full_integration import (
     passed,
     smoke,
 )
-from tests.support import VALID_PINS, full_report_violations, manifest_text, write_text
+from tests.support import break_submodules, full_report_violations, write_text
 
 GITHUB, CORE = (pin[2] for pin in PINS)
 
@@ -76,7 +76,7 @@ class FullReportTest(FakeCheckTest):
     def test_passing_run_without_smoke(self) -> None:
         report = self.aggregate()
         self.assertEqual(report["schema"], "opentlv-full-integration")
-        self.assertEqual(report["schema_version"], 1)
+        self.assertEqual(report["schema_version"], 2)
         self.assertEqual(report["status"], "passed")
         self.assertEqual(report["workspace"], {"revision": WORKSPACE_REVISION})
         self.assertEqual(report["options"], {"transport": "ssh", "core_smoke": None})
@@ -84,7 +84,7 @@ class FullReportTest(FakeCheckTest):
         self.assertEqual(
             report["runs"],
             [
-                self.provenance_run("sibling", "passed", 0),
+                self.provenance_run("existing", "passed", 0),
                 self.provenance_run("remote", "passed", 0),
                 {
                     "name": "core-smoke",
@@ -103,8 +103,12 @@ class FullReportTest(FakeCheckTest):
                     "directory": ".github",
                     "repository": "github.com/OpenTLV/.github",
                     "revision": GITHUB,
-                    "actual": {"sibling": GITHUB, "remote": GITHUB, "core-smoke": None},
-                    "verified_in": ["sibling", "remote"],
+                    "actual": {
+                        "existing": GITHUB,
+                        "remote": GITHUB,
+                        "core-smoke": None,
+                    },
+                    "verified_in": ["existing", "remote"],
                     "contract": "none",
                     "coverage": "checkout-only",
                 },
@@ -112,18 +116,18 @@ class FullReportTest(FakeCheckTest):
                     "directory": "opentlv",
                     "repository": "github.com/OpenTLV/opentlv",
                     "revision": CORE,
-                    "actual": {"sibling": CORE, "remote": CORE, "core-smoke": None},
-                    "verified_in": ["sibling", "remote"],
+                    "actual": {"existing": CORE, "remote": CORE, "core-smoke": None},
+                    "verified_in": ["existing", "remote"],
                     "contract": "core-smoke",
                     "coverage": "checkout-only",
                 },
             ],
         )
         durations = report["durations_ms"]
-        self.assertEqual(list(durations), ["sibling", "remote", "core-smoke", "total"])
+        self.assertEqual(list(durations), ["existing", "remote", "core-smoke", "total"])
         self.assertIsNone(durations["core-smoke"])
         self.assertGreaterEqual(
-            durations["total"], durations["sibling"] + durations["remote"] - 1
+            durations["total"], durations["existing"] + durations["remote"] - 1
         )
         self.assertEqual(report["problems"], [])
 
@@ -151,14 +155,16 @@ class FullReportTest(FakeCheckTest):
 
     def test_failed_scenario_keeps_its_problems_and_actual_revisions(self) -> None:
         # The fixture fails the last pin, Core, at another commit.
-        self.behave(sibling=failed(Scenario.SIBLING), remote=passed(Scenario.REMOTE))
+        self.behave(existing=failed(Scenario.EXISTING), remote=passed(Scenario.REMOTE))
         report = self.aggregate()
         self.assertEqual(report["status"], "failed")
-        self.assertEqual(report["runs"][0], self.provenance_run("sibling", "failed", 1))
+        self.assertEqual(
+            report["runs"][0], self.provenance_run("existing", "failed", 1)
+        )
         core = report["repositories"][1]
         self.assertEqual(
             core["actual"],
-            {"sibling": OTHER_REVISION, "remote": CORE, "core-smoke": None},
+            {"existing": OTHER_REVISION, "remote": CORE, "core-smoke": None},
         )
         self.assertEqual(core["verified_in"], ["remote"])
         self.assertEqual(core["coverage"], "incomplete")
@@ -166,7 +172,7 @@ class FullReportTest(FakeCheckTest):
             report["problems"],
             [
                 {
-                    "run": "sibling",
+                    "run": "existing",
                     "source": "github.com/OpenTLV/opentlv",
                     "location": "<checkouts>/opentlv",
                     "message": f"is at {OTHER_REVISION}, not at the pinned commit",
@@ -177,12 +183,12 @@ class FullReportTest(FakeCheckTest):
     def test_rejected_evidence_is_named_but_never_trusted(self) -> None:
         tampered = make_report("remote")
         tampered["repositories"][1]["actual"]["revision"] = OTHER_REVISION
-        self.behave(sibling=(0, None), remote=(0, tampered))
+        self.behave(existing=(0, None), remote=(0, tampered))
         report = self.aggregate()
         self.assertEqual(report["status"], "failed")
         self.assertEqual(
             report["runs"][0],
-            self.provenance_run("sibling", "rejected", 0, written=False),
+            self.provenance_run("existing", "rejected", 0, written=False),
         )
         self.assertEqual(
             report["runs"][1], self.provenance_run("remote", "rejected", 0)
@@ -190,16 +196,16 @@ class FullReportTest(FakeCheckTest):
         self.assertIsNone(report["workspace"]["revision"])
         for item in report["repositories"]:
             self.assertEqual(
-                item["actual"], {"sibling": None, "remote": None, "core-smoke": None}
+                item["actual"], {"existing": None, "remote": None, "core-smoke": None}
             )
             self.assertEqual(item["coverage"], "incomplete")
-        sibling, remote = report["problems"]
+        existing, remote = report["problems"]
         self.assertEqual(
-            sibling,
+            existing,
             {
-                "run": "sibling",
+                "run": "existing",
                 "source": "full integration",
-                "location": "sibling.json",
+                "location": "existing.json",
                 "message": "no report was written; the check exited with status 0",
             },
         )
@@ -209,7 +215,7 @@ class FullReportTest(FakeCheckTest):
 
     def test_unavailable_smoke_is_never_success(self) -> None:
         self.behave(
-            sibling=passed(Scenario.SIBLING),
+            existing=passed(Scenario.EXISTING),
             remote=passed(Scenario.REMOTE),
             smoke=smoke("unavailable"),
         )
@@ -234,20 +240,20 @@ class FullReportTest(FakeCheckTest):
 
     def test_failed_smoke_keeps_its_problems(self) -> None:
         self.behave(
-            sibling=passed(Scenario.SIBLING),
+            existing=passed(Scenario.EXISTING),
             remote=passed(Scenario.REMOTE),
             smoke=smoke("failed"),
         )
-        report = self.aggregate(core_smoke=Scenario.SIBLING)
+        report = self.aggregate(core_smoke=Scenario.EXISTING)
         self.assertEqual(report["status"], "failed")
         # The fake smoke reports the remote scenario, so it is rejected.
         self.assertEqual(report["runs"][2]["outcome"], "rejected")
         self.behave(
-            sibling=passed(Scenario.SIBLING),
+            existing=passed(Scenario.EXISTING),
             remote=passed(Scenario.REMOTE),
-            smoke=(1, make_smoke_report("sibling", status="failed")),
+            smoke=(1, make_smoke_report("existing", status="failed")),
         )
-        report = self.aggregate(core_smoke=Scenario.SIBLING)
+        report = self.aggregate(core_smoke=Scenario.EXISTING)
         self.assertEqual(report["runs"][2]["outcome"], "failed")
         self.assertEqual(report["repositories"][1]["coverage"], "checkout-only")
         self.assertEqual(
@@ -264,7 +270,7 @@ class FullReportTest(FakeCheckTest):
 
     def test_stale_smoke_clears_the_workspace_revision(self) -> None:
         self.behave(
-            sibling=passed(Scenario.SIBLING),
+            existing=passed(Scenario.EXISTING),
             remote=passed(Scenario.REMOTE),
             smoke=smoke(workspace_revision=OTHER_REVISION),
         )
@@ -288,9 +294,7 @@ class FullReportTest(FakeCheckTest):
         )
 
     def test_unresolved_pins_list_no_repository(self) -> None:
-        pins = [dict(item) for item in VALID_PINS]
-        pins[0]["revision"] = "main"
-        write_text(self.root / "integration.toml", manifest_text(pins))
+        break_submodules(self.root)
         report = self.aggregate()
         self.assertEqual(report["status"], "failed")
         self.assertEqual(report["repositories"], [])
@@ -306,12 +310,12 @@ class FullReportTest(FakeCheckTest):
 
     def test_a_report_left_by_an_earlier_run_is_never_named(self) -> None:
         # A scenario whose earlier report cannot be removed is not run.
-        stale = self.output / "sibling.json"
+        stale = self.output / "existing.json"
         stale.parent.mkdir(parents=True)
         write_text(stale, "{}\n")
         result = FullResult(
             (
-                ScenarioResult(Scenario.SIBLING, stale, None, None, ("not run",)),
+                ScenarioResult(Scenario.EXISTING, stale, None, None, ("not run",)),
                 self.written(Scenario.REMOTE, 0, make_report("remote")),
             ),
             (),
@@ -319,22 +323,22 @@ class FullReportTest(FakeCheckTest):
         )
         report = self.build(result)
         self.assertEqual(
-            report["runs"][0], self.provenance_run("sibling", "rejected", None)
+            report["runs"][0], self.provenance_run("existing", "rejected", None)
         )
-        self.assertIsNone(report["durations_ms"]["sibling"])
+        self.assertIsNone(report["durations_ms"]["existing"])
         self.assertEqual(report["durations_ms"]["total"], 500)
 
     def test_paths_are_redacted(self) -> None:
         home = Path.home()
         message = (
-            f"{self.output / 'sibling.json'} and {self.root / 'scripts'} and "
+            f"{self.output / 'existing.json'} and {self.root / 'scripts'} and "
             f"{home / 'secret'} and {Path(tempfile.gettempdir()) / 'x'}"
         )
         report_problem = make_report("remote", status="failed")
         report_problem["problems"][0]["location"] = str(self.root)
         scenarios = (
             ScenarioResult(
-                Scenario.SIBLING, self.output / "sibling.json", 0, None, (message,)
+                Scenario.EXISTING, self.output / "existing.json", 0, None, (message,)
             ),
             self.written(Scenario.REMOTE, 1, report_problem),
         )
@@ -342,7 +346,7 @@ class FullReportTest(FakeCheckTest):
         report = self.build(FullResult(scenarios, (message,), coverage, duration=1.0))
         sep = os.sep
         expected = (
-            f"<output>{sep}sibling.json and <workspace>{sep}scripts and "
+            f"<output>{sep}existing.json and <workspace>{sep}scripts and "
             f"~{sep}secret and <temporary>{sep}x"
         )
         messages = [item["message"] for item in report["problems"]]
@@ -351,16 +355,16 @@ class FullReportTest(FakeCheckTest):
         self.assertEqual(report["problems"][1]["location"], "<workspace>")
 
     def test_report_paths_come_from_the_validation_only(self) -> None:
-        # An unreadable sibling report was written; the remote check wrote
+        # An unreadable existing report was written; the remote check wrote
         # none. Changing the files after the run changes nothing.
-        self.behave(sibling=(0, "{"), remote=(0, None))
+        self.behave(existing=(0, "{"), remote=(0, None))
         result = self.run_all(core_smoke=Scenario.REMOTE)
         before = self.build(result)
         self.assertEqual(
             [run["report"] for run in before["runs"]],
-            ["sibling.json", None, "core-smoke/report.json"],
+            ["existing.json", None, "core-smoke/report.json"],
         )
-        (self.output / "sibling.json").unlink()
+        (self.output / "existing.json").unlink()
         (self.output / "core-smoke" / "report.json").unlink()
         write_text(self.output / "remote.json", "{}\n")
         self.assertEqual(self.build(result), before)
@@ -374,7 +378,7 @@ class FullReportTest(FakeCheckTest):
     def test_smoke_result_without_a_run_names_no_report(self) -> None:
         scenarios = tuple(
             self.written(item, 0, make_report(item.value))
-            for item in (Scenario.SIBLING, Scenario.REMOTE)
+            for item in (Scenario.EXISTING, Scenario.REMOTE)
         )
         coverage, _ = repository_coverage(PINS, scenarios)
         smoke_result = SmokeResult(

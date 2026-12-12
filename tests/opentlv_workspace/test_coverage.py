@@ -5,7 +5,9 @@
 
 from __future__ import annotations
 
+import tempfile
 import unittest
+from pathlib import Path
 
 from opentlv_workspace.core_smoke import CORE_IDENTITY
 from opentlv_workspace.coverage import (
@@ -14,8 +16,8 @@ from opentlv_workspace.coverage import (
     RuntimeContract,
     runtime_contract,
 )
-from opentlv_workspace.inventory import INVENTORY_FILE, read_inventory
-from tests.support import REPOSITORY_ROOT
+from opentlv_workspace.submodules import read_submodules
+from tests.support import REPOSITORY_ROOT, SYSTEM_GIT, isolate_git
 
 
 class RuntimeContractTest(unittest.TestCase):
@@ -48,15 +50,15 @@ class RuntimeContractTest(unittest.TestCase):
                 self.assertIsNone(runtime_contract(identity))
 
     def test_every_managed_repository_is_classified(self) -> None:
-        # A repository added to the inventory needs a contract in the same
-        # pull request, or full integration fails.
-        inventory = read_inventory(
-            REPOSITORY_ROOT / INVENTORY_FILE,
-            source=INVENTORY_FILE,
-            host_directory=REPOSITORY_ROOT.name,
-        )
-        self.assertTrue(inventory.valid, inventory.diagnostics)
-        identities = [item.identity for item in inventory.repositories]
+        # A repository added as a submodule needs a contract in the same
+        # pull request, or Full integration fails for it.
+        if SYSTEM_GIT is None:
+            self.skipTest("Git is not installed")
+        with tempfile.TemporaryDirectory() as directory:
+            isolate_git(self, Path(directory))
+            managed = read_submodules(REPOSITORY_ROOT, SYSTEM_GIT)
+        self.assertTrue(managed.valid, managed.diagnostics)
+        identities = [item.identity for item in managed.repositories]
         self.assertEqual(sorted(identities), sorted(RUNTIME_CONTRACTS))
 
 

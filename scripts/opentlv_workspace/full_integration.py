@@ -4,7 +4,7 @@
 """Run both pinned integration scenarios and check the evidence they leave.
 
 Full integration runs ``scripts/check_integration.py`` once for each
-checkout scenario, sibling first and remote second, as described in the
+checkout scenario, existing first and remote second, as described in the
 "Full integration" section of docs/integration.md. Each scenario runs in
 its own process and writes its own report into one output directory, so a
 failure in one scenario never changes the outcome or the report of the
@@ -15,15 +15,15 @@ status 0 and wrote a new provenance report that says it passed and agrees
 with itself: every check of the workspace and of every repository passed.
 A report left by an earlier run is removed before the scenario runs, so a
 check that writes no report is never credited with an old one. Each report
-must list exactly the repositories and revisions that the host's
-inventory and manifest pin, read before the first scenario runs, so two
+must list exactly the repositories and revisions that the Gitlinks of the
+host's HEAD commit pin, read before the first scenario runs, so two
 reports that miss the same repository cannot pass by agreeing. The reports
 of both scenarios must also record the same workspace revision.
 
 On request, the Core smoke of ``scripts/run_core_smoke.py`` runs after
 both scenarios, in one chosen scenario, and its report is checked in the
 same way: it must be new, follow the smoke report format, agree with the
-exit status of the smoke, the manifest, and the workspace revision of the
+exit status of the smoke, the Gitlinks, and the workspace revision of the
 scenarios, and say passed for the run to pass. An unavailable smoke never
 passes.
 
@@ -37,7 +37,7 @@ checkout-only coverage is never mistaken for runtime coverage.
 
 The orchestration changes no checkout. It removes and expects only the
 reports in its output directory; the check that it runs only inspects the
-sibling checkouts, and removes the temporary checkouts of the remote
+existing submodule checkouts, and removes the temporary checkouts of the remote
 scenario before it exits. The smoke only reads the Core checkout.
 """
 
@@ -67,8 +67,7 @@ from opentlv_workspace.coverage import (
     RuntimeContract,
     runtime_contract,
 )
-from opentlv_workspace.inventory import INVENTORY_FILE, read_inventory
-from opentlv_workspace.manifest import MANIFEST_FILE, read_manifest
+from opentlv_workspace.git import GitError, discover_git
 from opentlv_workspace.provenance import (
     SCHEMA,
     SCHEMA_VERSION,
@@ -77,11 +76,12 @@ from opentlv_workspace.provenance import (
     RunStatus,
 )
 from opentlv_workspace.remotes import DEFAULT_TRANSPORT, Transport
-from opentlv_workspace.selection import Scenario, pair_pins
+from opentlv_workspace.selection import Scenario, components, read_host_submodules
+from opentlv_workspace.submodules import SubmoduleResult
 from opentlv_workspace.verification import Check, Outcome
 
 # The scenarios in the order they run.
-SCENARIOS = (Scenario.SIBLING, Scenario.REMOTE)
+SCENARIOS = (Scenario.EXISTING, Scenario.REMOTE)
 
 # The default output directory, relative to the host checkout.
 OUTPUT_DIRECTORY = Path("build") / "integration" / "full"
@@ -118,9 +118,12 @@ _REPOSITORY_CHECK_NAMES = tuple(check.value for check in Check)
 _STEP_NAMES = tuple(step.value for step in Step)
 _OUTCOMES = frozenset(outcome.value for outcome in Outcome)
 
-# The pinned repositories of a run, in inventory order: the inventory
-# directory, the repository identity, and the pinned revision of each.
+# The pinned repositories of a run, in .gitmodules order: the directory
+# under repos/, the repository identity, and the pinned revision of each.
 Pins = tuple[tuple[str, str, str], ...]
+
+# How messages name the source of the pins.
+PINS_NAME = "the Gitlinks"
 
 
 class ScenarioOutcome(StrEnum):
@@ -300,7 +303,7 @@ _SMOKE_SUMMARIES = {
 class FullResult:
     """The results of every scenario and the problems found across them.
 
-    ``coverage`` holds one entry per pinned repository, in inventory order,
+    ``coverage`` holds one entry per pinned repository, in .gitmodules order,
     and is empty if the pins cannot be resolved. ``smoke`` is the result of
     the Core smoke, or ``None`` if it was not requested. ``duration`` is how
     long the whole run took, in seconds.
@@ -496,38 +499,40 @@ def run_full_integration(
     )
 
 
-def read_pins(root: Path) -> tuple[Pins | None, list[str]]:
+def read_pins(root: Path, git: Path | None = None) -> tuple[Pins | None, list[str]]:
     """Return the pins of the host checkout ``root``, or ``None`` and why not.
 
-    The inventory and the manifest are read and validated as the check
-    reads them, so the result names the repositories and revisions that a
-    complete report must list, in the same order. Nothing is changed.
+    The submodules are read from the tree of the commit at ``HEAD`` and
+    validated as the check reads them, so the result names the repositories
+    and revisions that a complete report must list, in the same order.
+    ``git`` is the Git executable, found on the ``PATH`` by default. Nothing
+    is changed.
     """
     host = root.resolve()
-    inventory = read_inventory(
-        host / INVENTORY_FILE, source=INVENTORY_FILE, host_directory=host.name
-    )
-    manifest = read_manifest(
-        host / MANIFEST_FILE,
-        inventory.repositories if inventory.valid else None,
-        source=MANIFEST_FILE,
-    )
-    diagnostics = [*inventory.diagnostics, *manifest.diagnostics]
-    if diagnostics:
-        return None, [
-            f"the pinned repositories cannot be resolved, so no report can pass: {item}"
-            for item in diagnostics
-        ]
-    components = pair_pins(inventory.repositories, manifest.pins, DEFAULT_TRANSPORT)
-    pins = tuple(
-        (
-            component.repository.directory,
-            component.repository.identity,
-            component.revision,
-        )
-        for component in components
-    )
-    return pins, []
+    try:
+        executable = git if git is not None else discover_git().executable
+    except GitError as error:
+        diagnostics: tuple[object, ...] = (f"git: {error}",)
+    else:
+        result = read_host_submodules(host, executable)
+        if isinstance(result, SubmoduleResult):
+            diagnostics = result.diagnostics
+        else:
+            diagnostics = (result,)
+        if not diagnostics and isinstance(result, SubmoduleResult):
+            pins = tuple(
+                (
+                    component.repository.directory,
+                    component.repository.identity,
+                    component.revision,
+                )
+                for component in components(result.submodules, DEFAULT_TRANSPORT)
+            )
+            return pins, []
+    return None, [
+        f"the pinned repositories cannot be resolved, so no report can pass: {item}"
+        for item in diagnostics
+    ]
 
 
 def run_scenario(
@@ -832,11 +837,11 @@ def smoke_problems(
         core = core_pin(pins)
         if core is None:
             problems.append(
-                f"builds {found[1]}, but {MANIFEST_FILE} pins no {CORE_IDENTITY}"
+                f"builds {found[1]}, but {PINS_NAME} pin no {CORE_IDENTITY}"
             )
         elif found != core:
             problems.append(
-                f"expects another Core repository or revision than {MANIFEST_FILE}"
+                f"expects another Core repository or revision than {PINS_NAME}"
             )
     return problems
 
@@ -908,7 +913,7 @@ def repository_coverage(
             problems.append(
                 f"{repository} has no runtime contract in {COVERAGE_SOURCE}, so "
                 "its coverage cannot be stated; classify it in the pull request "
-                f"that adds it to {INVENTORY_FILE}"
+                "that adds its submodule"
             )
         verified = tuple(
             scenario
@@ -1003,12 +1008,10 @@ def _pin_problems(found: Pins, expected: Pins) -> list[str]:
     problems = []
     missing = [directory for directory in pinned if directory not in listed]
     if missing:
-        problems.append(
-            f"does not list {', '.join(missing)}, which {MANIFEST_FILE} pins"
-        )
+        problems.append(f"does not list {', '.join(missing)}, which {PINS_NAME} pin")
     extra = [directory for directory in listed if directory not in pinned]
     if extra:
-        problems.append(f"lists {', '.join(extra)}, which {MANIFEST_FILE} does not pin")
+        problems.append(f"lists {', '.join(extra)}, which {PINS_NAME} do not pin")
     changed = [
         directory
         for directory in listed
@@ -1016,13 +1019,13 @@ def _pin_problems(found: Pins, expected: Pins) -> list[str]:
     ]
     if changed:
         problems.append(
-            f"expects another repository or revision than {MANIFEST_FILE} for "
+            f"expects another repository or revision than {PINS_NAME} for "
             f"{', '.join(changed)}"
         )
     if not problems:
         problems.append(
-            f"does not list the repositories of {MANIFEST_FILE} once each, in "
-            "inventory order"
+            f"does not list the repositories of {PINS_NAME} once each, in "
+            ".gitmodules order"
         )
     return problems
 

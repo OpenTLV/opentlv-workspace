@@ -3,82 +3,54 @@ SPDX-FileCopyrightText: 2026 Marek Cingel
 SPDX-License-Identifier: MIT
 -->
 
-# Integration manifest
+# Pinned integration
 
-[`integration.toml`](../integration.toml) at the repository root pins each
-managed repository to a reviewed commit. Pinned integration verifies
-these commits, so two runs from the same workspace revision
-use the same component sources. This document defines the file format, the
-rules that validation enforces, how the workspace revision is recorded,
-which checkouts integration uses, the provenance report that records them,
-how full integration checks both scenarios and what coverage it gives each
-repository, the Core smoke that builds and runs the pinned Core revision,
-the aggregated report that combines their evidence, how to reproduce a
-full integration run locally and in CI, the release snapshot that binds a
-release candidate to its pins and evidence, and how pins are reviewed and
-changed.
+Pinned integration verifies the managed repositories at the commits that
+the host commit pins, so two runs from the same workspace revision use the
+same component sources. This document defines where the pins come from,
+how the workspace revision is recorded, which checkouts integration uses,
+the provenance report that records them, how full integration checks both
+scenarios and what coverage it gives each repository, the Core smoke that
+builds and runs the pinned Core revision, the aggregated report that
+combines their evidence, how to reproduce a full integration run locally
+and in CI, the release snapshot that binds a release candidate to its pins
+and evidence, and how pins are reviewed and changed.
 
-The manifest is separate from developer bootstrap. Bootstrap prepares
-checkouts on whatever branch a contributor works on and never reads the
-manifest. See
-[developer bootstrap and pinned integration](bootstrap.md#developer-bootstrap-and-pinned-integration).
+## Pins
 
-## Relationship to the inventory
+Each managed repository is a submodule of the host, and its Gitlink in the
+host commit pins it to one reviewed commit. The
+[submodule layout](layout.md#submodule-layout) defines `.gitmodules`, the
+Gitlinks, their ordering, and their validation. Integration adds no file of
+its own:
 
-The [managed repository inventory](inventory.md) decides which repositories
-the workspace manages. The manifest decides which commit of each of them
-integration uses. It never adds or removes a repository:
+- The repositories, their identities, and their directories under `repos/`
+  come from `.gitmodules`.
+- The revision of each repository is its Gitlink.
+- Integration reads both from the tree of the host commit at `HEAD`, never
+  from the index or the work tree. A staged or local change to a pin
+  therefore never changes what a run verifies, and the
+  [workspace revision](#workspace-revision) check fails the run while such
+  a change exists.
 
-- Every inventory entry has exactly one pin.
-- Every pin names an inventory entry.
-- The manifest lists no checkout directories, remotes, or branches. Those
-  come from the inventory and its
-  [repository identity](inventory.md#repository-identity) rules.
-
-A change to the inventory therefore changes the manifest in the same pull
-request, as described in [changing the inventory](inventory.md#changing-the-inventory).
-
-## File format
-
-The manifest is a [TOML 1.0] document encoded in UTF-8, read with the
-standard library `tomllib` module.
-
-The top level has exactly these keys, in this order:
-
-| Key | Type | Rules |
-| --- | --- | --- |
-| `version` | Integer | Manifest format version. The current version is `1`. |
-| `repositories` | Array of tables | One pin per inventory entry. At least one entry. |
-
-Each entry has exactly these keys, in this order, all non-empty strings:
-
-| Key | Meaning | Rules |
-| --- | --- | --- |
-| `host` | Host name of the Git server | Same rule as the inventory `host`. |
-| `owner` | Account or organization that owns the repository | Same rule as the inventory `owner`. |
-| `name` | Repository name on the host | Same rule as the inventory `name`. |
-| `revision` | The reviewed commit | See [revisions](#revisions). |
-
-Unknown keys, at the top level or in an entry, make the manifest invalid.
-
-## Repository identity
-
-`host`, `owner`, and `name` form the identity of the pinned repository, as
-in the inventory. The identity must match an inventory entry, and it must
-be written exactly as the inventory writes it, including case. Identities
-are still compared case-insensitively to find duplicates and the matching
-entry, so `github.com/opentlv/opentlv` is reported as a non-canonical
-spelling of `github.com/OpenTLV/opentlv`, not as an unknown repository.
+If `.gitmodules` or the Gitlinks of the commit are invalid, as
+`python scripts/check_layout.py --revision <sha>` would report, no
+repository is checked and the run fails.
 
 The host repository, `github.com/OpenTLV/opentlv-workspace`, is never
 pinned. See [workspace revision](#workspace-revision).
 
 ## Revisions
 
-`revision` is the full object name of a commit, written as exactly 40
-lowercase hexadecimal digits, as `git rev-parse` prints it. Branches and
-tags can move to another commit, so a pin never names one. Validation
-rejects:
+A Gitlink is the full object name of a commit, 40 lowercase hexadecimal
+digits, as `git rev-parse` prints it. Git records it that way, so a pin
+can never name a branch or a tag, which could move to another commit.
+Validation also rejects the null object ID, which names no commit. Only
+SHA-1 repositories are supported.
+
+Where a tool takes a commit as an option, such as `--revision` of
+`scripts/check_layout.py` and `scripts/release_snapshot.py`, it applies the
+same rule and rejects:
 
 | Value | Example | Reason |
 | --- | --- | --- |
@@ -90,20 +62,20 @@ rejects:
 | The null object ID | `0000…0000` | Names no commit |
 | Anything else | `sha1:<sha>`, a SHA with spaces | Malformed |
 
-Validation reads only the host checkout and works offline, so it does not
-check that the commit exists or is reachable from the default branch. The
-[pin review](#reviewing-and-changing-pins) establishes that. Before
-integration uses a checkout, [checkout verification](#checkout-verification)
-checks that it is at the pinned commit.
+Validation reads only the host repository and works offline, so it does not
+check that the commit exists in the managed repository or is reachable from
+its default branch. The [pin review](#reviewing-and-changing-pins)
+establishes that. Before integration uses a checkout,
+[checkout verification](#checkout-verification) checks that it is at the
+pinned commit.
 
 ## Workspace revision
 
 The workspace revision is the commit of the host checkout that runs
-integration. It identifies the integration run itself: the scripts, the
-inventory, and the manifest that were used. It is recorded separately from
-the pins, in the [provenance report](#provenance-reports) of each run, and
-never written into the manifest. A commit cannot contain its own object
-name, and pinning an older workspace commit would describe a different run.
+integration. It identifies the integration run itself: the scripts,
+`.gitmodules`, and the Gitlinks that were used. It is recorded in the
+[provenance report](#provenance-reports) of each run. A commit cannot
+contain its own object name, so the workspace revision is never a pin.
 
 The revision identifies the run only if the host checkout holds exactly
 that commit. A run therefore fails if the host checkout is not the root of
@@ -111,17 +83,27 @@ a Git work tree, has no commit, has a tracked file marked assume-unchanged
 or skip-worktree, or has an uncommitted change or untracked file. Ignored
 files, such as reports under `build/`, are allowed.
 
+Because `.gitmodules` sets [`ignore = all`](layout.md#why-ignore--all),
+`git status` of the host never reports the submodules. The host check
+therefore runs `git status --ignore-submodules=all` for the files of the
+host, and separately
+`git diff-index --cached --ignore-submodules=none HEAD`, which fails the
+run for a staged Gitlink change that `git status` hides. Whether a
+submodule checkout is at its pin, or has local changes, is decided by
+[checkout verification](#checkout-verification) of that checkout, never by
+the host.
+
 ## Checkout scenarios
 
-Pinned integration uses one checkout of each repository that the manifest
-pins, and of no other repository. It selects them in one of two scenarios.
-Both resolve the same repositories, in inventory order, with the same
-pinned revisions and the same layout, `<directory>/<inventory directory>`;
-they differ only in where the checkouts come from.
+Pinned integration uses one checkout of each repository that the host
+commit pins, and of no other repository. It selects them in one of two
+scenarios. Both resolve the same repositories, in `.gitmodules` order,
+with the same pinned revisions and the same layout,
+`<directory>/<name>`; they differ only in where the checkouts come from.
 
 | Scenario | Checkouts | What it changes |
 | --- | --- | --- |
-| Sibling | The existing checkouts next to the host checkout, where [bootstrap](bootstrap.md) places them | Nothing |
+| Existing | The initialized submodules under `repos/` of the host checkout | Nothing |
 | Remote | Fresh checkouts of the pinned commits in a new temporary directory | Only that directory, which is removed afterwards |
 
 Both scenarios accept a checkout only if it passes the same
@@ -135,35 +117,32 @@ implemented in `scripts/opentlv_workspace/selection.py`.
 either scenario, as the [Core smoke](#core-smoke) describes, and full
 integration can run it after both scenarios.
 
-### Sibling scenario
+### Existing scenario
 
-The sibling scenario uses the contributor's checkouts as they are. Each
-path must pass [checkout verification](#checkout-verification), which
-includes the read-only rules for
-[existing checkouts](inventory.md#existing-checkouts). The scenario never
-fetches, pulls, resets, checks out, cleans, or clones, so each checkout
-keeps its branch, index, work tree, and uncommitted changes, also when
-verification fails.
+The existing scenario uses the initialized submodules as they are. Each
+`repos/<name>` must pass [checkout verification](#checkout-verification).
+The scenario never initializes, updates, fetches, pulls, resets, checks
+out, cleans, or clones, so each checkout keeps its branch, index, work
+tree, and uncommitted changes, also when verification fails.
 
-- A missing checkout is reported, never cloned. Create it with bootstrap,
-  create it at the pinned commit with
-  [pinned sibling checkouts](#pinned-sibling-checkouts), or use the remote
-  scenario.
-- A path that is not a usable checkout is reported with the same message
-  as in bootstrap.
+- A submodule that is not initialized, whose path is missing or an empty
+  directory, is reported and never initialized. Initialize it with
+  `git submodule update --init -- repos/<name>`, which checks out the pin,
+  or use the remote scenario.
+- A path that is not a usable checkout, such as a plain directory with
+  files, is reported and left as it is.
 - A checkout at another commit, or with uncommitted changes or untracked
-  files, is reported and left as it is. Bring it to the pinned commit
-  yourself, or use the remote scenario.
-- Directories next to the host checkout that the inventory does not list
-  are ignored.
+  files, is reported and left as it is. Run `git submodule update` to
+  return it to the pinned commit, or use the remote scenario.
+- Directories under `repos/` that `.gitmodules` does not list are ignored.
 
 ### Remote scenario
 
 The remote scenario creates a new directory named
 `opentlv-integration-<random suffix>` in the system temporary directory,
 or in a directory that the caller chooses, and checks out each pinned
-commit into `<temporary directory>/<inventory directory>`. For each
-repository, in inventory order, it runs:
+commit into `<temporary directory>/<name>`. For each repository, in
+`.gitmodules` order, it runs:
 
 1. `git init` with an empty template, so that no template files or hooks
    are copied into the new repository.
@@ -174,7 +153,7 @@ repository, in inventory order, it runs:
    to every command, including `git init`, so no hook or background
    process from the user or system configuration runs for the checkout.
 3. `git remote add origin <url>`, with the URL that the
-   [repository identity](inventory.md#repository-identity) gives for the
+   [repository identity](layout.md#repository-identity) gives for the
    chosen transport, HTTPS by default.
 4. `git fetch --depth=1 --no-tags --no-recurse-submodules origin <revision>`,
    which downloads only the pinned commit and its tree. The server must
@@ -185,7 +164,7 @@ repository, in inventory order, it runs:
    `HEAD` is the pinned commit.
 
 The result must then pass [checkout verification](#checkout-verification),
-like a sibling checkout. A failure is reported for its repository and does
+like an existing checkout. A failure is reported for its repository and does
 not stop the repositories that follow it.
 
 Every command runs from an argument vector, with no input, with
@@ -213,7 +192,7 @@ itself failed, its error is kept and the directory is named in a note
 attached to it. Each checkout path must be new: if anything already exists
 at it, the repository is reported and no Git command runs there. The
 scenario writes nothing outside the temporary directory, so the host
-checkout and the developer checkouts are never touched.
+checkout and its submodules are never touched.
 
 ### Checkout verification
 
@@ -223,8 +202,8 @@ and report the first one that fails for each repository:
 
 | Check | Rule | Rejected, for example |
 | --- | --- | --- |
-| Checkout | The path is an [existing checkout](inventory.md#existing-checkouts) of the repository: a real directory at the root of a Git work tree. | A missing path, a plain directory, a bare repository |
-| Origin | The URL of `origin`, after `url.<base>.insteadOf` rewrites, reduces to the [repository identity](inventory.md#repository-identity). The transport does not matter. | No `origin`, a fork, another repository |
+| Checkout | The path is a checkout of the repository: a real directory, not a link or junction, with exactly the expected name, at the root of a Git work tree. A submodule, whose `.git` is a file, is accepted. | A submodule that is not initialized, a plain directory, a bare repository |
+| Origin | The URL of `origin`, after `url.<base>.insteadOf` rewrites, reduces to the [repository identity](layout.md#repository-identity). The transport does not matter. | No `origin`, a fork, another repository |
 | Revision | `HEAD` is the pinned commit, compared by its full object name. Whether `HEAD` is on a branch or detached does not matter. | Another commit, a checkout without a commit |
 | Hidden changes | No tracked file is marked assume-unchanged or skip-worktree, because Git does not report changes to such files. | `git update-index --assume-unchanged`, a sparse checkout |
 | Clean work tree | `git status` reports no staged or unstaged change, no untracked file in any directory, and no submodule change, whatever the local configuration says. Ignored files are allowed. | An edited, added, or deleted file, an untracked file |
@@ -251,28 +230,28 @@ Verification is implemented in `scripts/opentlv_workspace/verification.py`.
 
 `scripts/check_integration.py` verifies the checkouts of one scenario and
 records what it found in a JSON report, so that a run can be reproduced and
-compared with another. It reads only the host checkout and, in the sibling
-scenario, the sibling checkouts, and changes neither.
+compared with another. It reads only the host checkout and, in the
+existing scenario, its submodule checkouts, and changes neither.
 
 ### Running a check
 
 Run it from any directory with the scenario as its argument:
 
 ```sh
-python scripts/check_integration.py sibling
+python scripts/check_integration.py existing
 python scripts/check_integration.py remote
 python scripts/check_integration.py remote --transport ssh --report build/integration/remote-ssh.json
 ```
 
 | Option | Meaning |
 | --- | --- |
-| `sibling` or `remote` | The [checkout scenario](#checkout-scenarios). |
+| `existing` or `remote` | The [checkout scenario](#checkout-scenarios). |
 | `--transport https` or `--transport ssh` | The transport of the remote URLs in the remote scenario. The default is HTTPS. |
 | `--report PATH` | Where to write the report. The default is `build/integration/<scenario>.json` in the host checkout, which Git ignores. An existing file is replaced. |
 | `--git PATH` | The Git executable. The default is found on the absolute `PATH` directories. |
 | `--root PATH` | The host checkout. The default is the checkout of the script. |
 
-The script resolves the [integration manifest](#file-format), checks the
+The script reads the [pins](#pins) of `HEAD`, checks the
 [workspace revision](#workspace-revision), and selects and verifies every
 pinned checkout. A problem in one step does not stop the steps that can
 still run, so a failed run records as much evidence as it can. It prints
@@ -288,11 +267,12 @@ fails.
 | `2` | Usage error. Nothing is checked and no report is written. |
 
 To reproduce a run, check out the workspace revision that its report
-records, bring the sibling checkouts to the pinned commits or use the
-remote scenario, and run the same command:
+records, bring the submodules to the pinned commits or use the remote
+scenario, and run the same command:
 
 ```sh
 git switch --detach <workspace revision>
+git submodule update --init
 python scripts/check_integration.py <scenario>
 ```
 
@@ -307,12 +287,12 @@ change between runs.
 | Key | Value |
 | --- | --- |
 | `schema` | Always `"opentlv-integration-provenance"`. |
-| `schema_version` | The report format version. The current version is `1`. |
+| `schema_version` | The report format version. The current version is `2`. |
 | `status` | `"passed"` if every check of the workspace and of every pinned repository passed and no other problem was found, otherwise `"failed"`. |
-| `scenario` | `"sibling"` or `"remote"`. |
+| `scenario` | `"existing"` or `"remote"`. |
 | `workspace` | The [workspace](#workspace-evidence) that ran the check. |
-| `repositories` | One [repository entry](#repository-entries) per pin, in inventory order. Empty if the inventory or the manifest is invalid or Git is not found. |
-| `problems` | Every problem, in the order it was found, as objects with `source`, `location`, and `message`. `source` names the repository, file, or component, such as `github.com/OpenTLV/opentlv`, `integration.toml`, `host checkout`, `git`, or `temporary directory`. `location` is the path or entry, or `null`. |
+| `repositories` | One [repository entry](#repository-entries) per pin, in `.gitmodules` order. Empty if `.gitmodules` or the Gitlinks are invalid or Git is not found. |
+| `problems` | Every problem, in the order it was found, as objects with `source`, `location`, and `message`. `source` names the repository, file, or component, such as `github.com/OpenTLV/opentlv`, `.gitmodules`, `Gitlinks`, `host checkout`, `git`, or `temporary directory`. `location` is the path or entry, or `null`. |
 
 #### Workspace evidence
 
@@ -327,8 +307,8 @@ change between runs.
 
 | Key | Value |
 | --- | --- |
-| `directory` | The inventory `directory`, relative to the directory of the checkouts. |
-| `expected` | The `repository` identity of the inventory entry and the pinned `revision`. |
+| `directory` | The directory of the submodule under `repos/`, relative to the directory of the checkouts. |
+| `expected` | The `repository` identity of the `.gitmodules` entry and the pinned `revision`. |
 | `actual` | The `repository` identity that the URL of `origin` reduces to, and the `revision` at `HEAD`. Each is `null` if it was not read. A mismatched `origin` or another commit is recorded as found. |
 | `status` | `"verified"` if every check passed, `"failed"` if a check failed or the remote scenario could not check out the pinned commit, and `"not-checked"` if the checkout was never selected, for example because the temporary directory could not be created. |
 | `checks` | The outcome of each [checkout verification](#checkout-verification) check, in its order: `checkout`, `origin`, `revision`, `hidden-changes`, and `clean-work-tree`. |
@@ -344,15 +324,15 @@ treat a report as successful only if `status` is `"passed"`.
 
 #### Example
 
-A sibling run in which the `opentlv` checkout is at another commit. Only
+An existing run in which the `opentlv` checkout is at another commit. Only
 the entry of that repository is shown:
 
 ```json
 {
   "schema": "opentlv-integration-provenance",
-  "schema_version": 1,
+  "schema_version": 2,
   "status": "failed",
-  "scenario": "sibling",
+  "scenario": "existing",
   "workspace": {
     "revision": "0fe5c4f67251828fd137f90cf639b7b2b795eac5",
     "status": "verified",
@@ -407,7 +387,8 @@ and no absolute paths:
 - Messages never repeat Git output, except commit names and the paths of
   changed files inside a checkout.
 - In every message and location, the host checkout is replaced with
-  `<workspace>`, the directory of the checkouts with `<checkouts>`, the
+  `<workspace>`, the directory of the checkouts, `repos/` of the host
+  checkout in the existing scenario, with `<checkouts>`, the
   directory in which the remote scenario creates its temporary directory,
   by default the system temporary directory, with `<temporary>`, and the
   home directory with `~`. Each path is replaced as a whole, so no random
@@ -424,10 +405,18 @@ removing, or renaming a key, adding a value to `status` or to a check
 outcome, or changing what a value means requires a new version. A consumer
 rejects a version that it does not support.
 
+Version `2` replaced the scenario `sibling` of version `1` with
+`existing`, which uses the submodules, together with the same change in the
+[Core smoke report](#smoke-report), the
+[aggregated report](#aggregated-report), and the
+[release snapshot](#snapshot-versioning). The 0.2 tools reject version `1`;
+verify 0.1 evidence with the tools of the `v0.1.0` tag, as the
+[migration guide](migration-0.2.md) describes.
+
 ## Full integration
 
 `scripts/run_full_integration.py` runs the [check](#running-a-check) of
-both checkout scenarios, sibling first and remote second, and accepts the
+both checkout scenarios, existing first and remote second, and accepts the
 result only if the evidence of both is complete and consistent. It runs
 the existing check and repeats none of its checkout logic, and it states
 the [coverage](#coverage) that the run gives each pinned repository. On
@@ -451,7 +440,7 @@ python scripts/run_full_integration.py --core-smoke remote
 | Option | Meaning |
 | --- | --- |
 | `--transport https` or `--transport ssh` | The transport of the remote URLs in the remote scenario and in a remote Core smoke. The default is HTTPS. |
-| `--core-smoke sibling` or `--core-smoke remote` | Also run the [Core smoke](#core-smoke) in this [checkout scenario](#checkout-scenarios), after both scenarios. By default the smoke does not run. |
+| `--core-smoke existing` or `--core-smoke remote` | Also run the [Core smoke](#core-smoke) in this [checkout scenario](#checkout-scenarios), after both scenarios. By default the smoke does not run. |
 | `--cmake PATH` | The CMake executable of the Core smoke, with CTest next to it. Only with `--core-smoke`. The default is found on the absolute `PATH` directories. |
 | `--output DIR` | Where to write the reports. The default is `build/integration/full` in the host checkout, which Git ignores. |
 | `--git PATH` | The Git executable. The default is found on the absolute `PATH` directories. |
@@ -474,19 +463,19 @@ python scripts/run_core_smoke.py <scenario> --root <host checkout> --transport <
 `--git` is passed on to every command, and `--cmake` to the smoke, when
 they are given. The same commands reproduce one scenario or the smoke on
 its own. The output of each run appears under a heading such as
-`== Scenario 1 of 2: sibling ==` or `== Core smoke: remote ==`. A failed
+`== Scenario 1 of 2: existing ==` or `== Core smoke: remote ==`. A failed
 scenario never stops the next one or the smoke, and no run reads the
 report of another, so each keeps its own outcome and report.
 
 One smoke is enough: both scenarios verify the same pinned commit, so the
 smoke of either builds the same source. The remote scenario builds a fresh
-checkout and needs network access; the sibling scenario builds the
-contributor's checkout, which must be at the pin.
+checkout and needs network access; the existing scenario builds the
+initialized Core submodule, which must be at the pin.
 
 Both scenarios check the same host checkout, which must stay free of
 untracked files. Choose an `--output` directory outside the host checkout
 or one that Git ignores, as it ignores `build/`. Otherwise the remote
-scenario finds the report of the sibling scenario and fails the
+scenario finds the report of the existing scenario and fails the
 [workspace revision](#workspace-revision) check.
 
 ### Scenario outcomes
@@ -500,10 +489,10 @@ Full integration gives each scenario one outcome:
 | `rejected` | The evidence of the scenario is missing or cannot be trusted. |
 
 Before the first scenario runs, full integration reads the
-[inventory](inventory.md) and the manifest of the host checkout, with the
-same validation as the check, to learn which repositories and revisions a
-complete report must list. If they are invalid, the scenarios still run
-and leave their reports, but no report can pass, and the run fails.
+[pins](#pins) of `HEAD` of the host checkout, with the same validation as
+the check, to learn which repositories and revisions a complete report
+must list. If they are invalid, the scenarios still run and leave their
+reports, but no report can pass, and the run fails.
 
 Before a scenario runs, its report from an earlier run is removed, so a
 check that writes no report is never credited with an old one. If the old
@@ -530,8 +519,8 @@ The evidence of a scenario is rejected if:
 - The report says `"passed"`, but the pins of the host checkout could not
   be read.
 - The report lists repositories, or says `"passed"`, but its repositories
-  and their expected revisions are not exactly the pins of the manifest,
-  once each and in inventory order. A report that says `"failed"` may list
+  and their expected revisions are not exactly the pins of `HEAD`, once
+  each and in `.gitmodules` order. A report that says `"failed"` may list
   no repository, because the check lists none when it cannot resolve its
   plan.
 - The report says `"failed"` but lists no problem.
@@ -540,7 +529,7 @@ The evidence of a scenario is rejected if:
   repository is neither `null` nor a full commit name. Full integration
   copies these values into the [aggregated report](#aggregated-report).
 
-Because each report is compared with the manifest, two reports that miss
+Because each report is compared with the pins, two reports that miss
 the same repository cannot pass by agreeing with each other. The reports
 that are not rejected must also record the same workspace revision and the
 same pinned repositories and revisions. A difference fails the run as a
@@ -592,7 +581,7 @@ not run if it cannot be removed. The evidence of the smoke is rejected if:
   source `cmake`.
 - The report says `"failed"` but lists no problem.
 - The report records a Core checkout, but its directory, repository, or
-  pinned revision is not the Core pin of the manifest, or the manifest pins
+  pinned revision is not the Core pin of `HEAD`, or the Gitlinks pin
   no Core repository.
 
 An accepted smoke report must also record the workspace revision that the
@@ -652,30 +641,30 @@ accepted and its report entry for the repository is `"verified"`, with
 every check passed and the pinned repository and revision found.
 
 After the outcome of each run, the script prints the coverage of each
-pinned repository, in inventory order. For a passing run without the
+pinned repository, in `.gitmodules` order. For a passing run without the
 smoke:
 
 ```text
 Coverage: checkout provenance only; nothing from a checkout was run
-  .github (github.com/OpenTLV/.github): checkout-only: verified in sibling and remote; no runtime contract, so nothing from it is ever run
-  opentlv (github.com/OpenTLV/opentlv): checkout-only: verified in sibling and remote; no runtime coverage, because the Core smoke was not requested
-  opentlv-corpus (github.com/OpenTLV/opentlv-corpus): checkout-only: verified in sibling and remote; no runtime contract, so nothing from it is ever run
-  opentlv-probe (github.com/OpenTLV/opentlv-probe): checkout-only: verified in sibling and remote; no runtime contract, so nothing from it is ever run
-  opentlv-testlab (github.com/OpenTLV/opentlv-testlab): checkout-only: verified in sibling and remote; no runtime contract, so nothing from it is ever run
+  .github (github.com/OpenTLV/.github): checkout-only: verified in existing and remote; no runtime contract, so nothing from it is ever run
+  opentlv (github.com/OpenTLV/opentlv): checkout-only: verified in existing and remote; no runtime coverage, because the Core smoke was not requested
+  opentlv-corpus (github.com/OpenTLV/opentlv-corpus): checkout-only: verified in existing and remote; no runtime contract, so nothing from it is ever run
+  opentlv-probe (github.com/OpenTLV/opentlv-probe): checkout-only: verified in existing and remote; no runtime contract, so nothing from it is ever run
+  opentlv-testlab (github.com/OpenTLV/opentlv-testlab): checkout-only: verified in existing and remote; no runtime contract, so nothing from it is ever run
 ```
 
 With `--core-smoke remote` and a passed smoke, Core is shown as
-`runtime: verified in sibling and remote; the Core smoke passed`. A smoke
+`runtime: verified in existing and remote; the Core smoke passed`. A smoke
 that failed, was unavailable, or left rejected evidence is named as the
 reason for no runtime coverage. A checkout that one scenario did not verify
 is shown, for example, as `incomplete: verified in remote only, not in
-sibling`. If the pins cannot be resolved, the coverage is reported as
+existing`. If the pins cannot be resolved, the coverage is reported as
 unknown.
 
 The coverage fails closed. A pinned repository without a runtime contract
 in `scripts/opentlv_workspace/coverage.py` fails the run, because whether
 it has runtime coverage cannot be stated; classifying a repository is part
-of [changing the inventory](inventory.md#changing-the-inventory). Full
+of [changing the managed repositories](layout.md#changing-the-managed-repositories). Full
 integration passes only if every pinned repository has a known contract
 and a checkout that both scenarios verified.
 
@@ -694,14 +683,14 @@ encoded in UTF-8 with LF line endings, with the keys in this order:
 | Key | Value |
 | --- | --- |
 | `schema` | Always `"opentlv-full-integration"`. |
-| `schema_version` | The report format version. The current version is `1`. |
+| `schema_version` | The report format version. The current version is `2`. |
 | `status` | `"passed"` if the run passed, as the [exit status](#full-integration-result) `0` describes, otherwise `"failed"`. |
 | `workspace` | An object with `revision`, the [workspace revision](#workspace-revision) that every accepted report records. `null` if no accepted report records one, or if they disagree. |
 | `options` | An object with `transport`, `"https"` or `"ssh"`, and `core_smoke`, the scenario of the smoke or `null` if it was not requested. |
 | `platform` | An object with `system` and `machine`, the operating system and processor architecture as Python reports them, such as `Windows` and `AMD64`, or `null` if unknown, and `python`, the Python version that ran full integration, such as `3.13.1`. |
-| `runs` | One [run entry](#run-entries) each for `sibling`, `remote`, and `core-smoke`, in this order. |
-| `repositories` | One [repository entry](#aggregated-repository-entries) per pin, in inventory order. Empty if the pins cannot be resolved. |
-| `durations_ms` | How long each run took, in whole milliseconds: `sibling`, `remote`, and `core-smoke`, each `null` if the run did not start, and `total`, the whole run including reading the pins. |
+| `runs` | One [run entry](#run-entries) each for `existing`, `remote`, and `core-smoke`, in this order. |
+| `repositories` | One [repository entry](#aggregated-repository-entries) per pin, in `.gitmodules` order. Empty if the pins cannot be resolved. |
+| `durations_ms` | How long each run took, in whole milliseconds: `existing`, `remote`, and `core-smoke`, each `null` if the run did not start, and `total`, the whole run including reading the pins. |
 | `problems` | Every problem, as [problem entries](#aggregated-problems). |
 
 The workspace revision, the options, and the platform form the execution
@@ -712,21 +701,21 @@ checked; the options and the platform how and where.
 
 | Key | Value |
 | --- | --- |
-| `name` | `"sibling"`, `"remote"`, or `"core-smoke"`. |
+| `name` | `"existing"`, `"remote"`, or `"core-smoke"`. |
 | `scope` | What the run checks: `"checkout-provenance"` for a scenario, the checkouts of every pinned repository, and `"core-runtime"` for the smoke, the build, installation, and examples of Core. |
 | `scenario` | The checkout scenario of the run, or `null` for a smoke that was not requested. |
 | `outcome` | The [scenario outcome](#scenario-outcomes) or the [Core smoke outcome](#core-smoke-outcome). |
 | `exit_status` | The exit status of the run, or `null` if it did not start. |
-| `report` | The report that the run wrote, relative to the output directory: `sibling.json`, `remote.json`, or `core-smoke/report.json`. `null` if the run did not start or wrote no report, so the report of an earlier run is never named. The value records what full integration found when it read the report; the files are not checked again when the aggregated report is written. The logs of the smoke are in `core-smoke/logs/`, as its report lists them. |
+| `report` | The report that the run wrote, relative to the output directory: `existing.json`, `remote.json`, or `core-smoke/report.json`. `null` if the run did not start or wrote no report, so the report of an earlier run is never named. The value records what full integration found when it read the report; the files are not checked again when the aggregated report is written. The logs of the smoke are in `core-smoke/logs/`, as its report lists them. |
 
 #### Aggregated repository entries
 
 | Key | Value |
 | --- | --- |
-| `directory` | The inventory `directory`. |
+| `directory` | The directory of the submodule under `repos/`. |
 | `repository` | The repository identity of the pin. |
 | `revision` | The pinned revision. |
-| `actual` | An object with `sibling`, `remote`, and `core-smoke`: the revision at `HEAD` that the accepted report of each run recorded for the checkout, or `null` if the run did not check it, its evidence was rejected, or the revision was not read. The smoke checks only Core. |
+| `actual` | An object with `existing`, `remote`, and `core-smoke`: the revision at `HEAD` that the accepted report of each run recorded for the checkout, or `null` if the run did not check it, its evidence was rejected, or the revision was not read. The smoke checks only Core. |
 | `verified_in` | The scenarios that verified the checkout, in scenario order. |
 | `contract` | The runtime contract, `"none"` or `"core-smoke"`, or `null` if the repository is not classified, which fails the run. |
 | `coverage` | The [coverage class](#coverage): `"runtime"`, `"checkout-only"`, or `"incomplete"`. |
@@ -771,7 +760,7 @@ A run with an unavailable Core smoke, shortened to the Core entry:
 ```json
 {
   "schema": "opentlv-full-integration",
-  "schema_version": 1,
+  "schema_version": 2,
   "status": "failed",
   "workspace": {
     "revision": "0fe5c4f67251828fd137f90cf639b7b2b795eac5"
@@ -787,12 +776,12 @@ A run with an unavailable Core smoke, shortened to the Core entry:
   },
   "runs": [
     {
-      "name": "sibling",
+      "name": "existing",
       "scope": "checkout-provenance",
-      "scenario": "sibling",
+      "scenario": "existing",
       "outcome": "passed",
       "exit_status": 0,
-      "report": "sibling.json"
+      "report": "existing.json"
     },
     {
       "name": "remote",
@@ -817,12 +806,12 @@ A run with an unavailable Core smoke, shortened to the Core entry:
       "repository": "github.com/OpenTLV/opentlv",
       "revision": "e5e559376b1063980c60f03342d9ed1d21a201b9",
       "actual": {
-        "sibling": "e5e559376b1063980c60f03342d9ed1d21a201b9",
+        "existing": "e5e559376b1063980c60f03342d9ed1d21a201b9",
         "remote": "e5e559376b1063980c60f03342d9ed1d21a201b9",
         "core-smoke": "e5e559376b1063980c60f03342d9ed1d21a201b9"
       },
       "verified_in": [
-        "sibling",
+        "existing",
         "remote"
       ],
       "contract": "core-smoke",
@@ -830,7 +819,7 @@ A run with an unavailable Core smoke, shortened to the Core entry:
     }
   ],
   "durations_ms": {
-    "sibling": 412,
+    "existing": 412,
     "remote": 2871,
     "core-smoke": 655,
     "total": 3964
@@ -846,65 +835,36 @@ A run with an unavailable Core smoke, shortened to the Core entry:
 }
 ```
 
-### Pinned sibling checkouts
+### Initializing the submodules
 
-The sibling scenario only verifies existing checkouts. A fresh host
-checkout, such as the one of the hosted workflow, has none.
-`scripts/checkout_pinned_siblings.py` creates them at the pinned commits:
+The existing scenario only verifies initialized submodules. A fresh host
+checkout, such as the one of the hosted workflow, has none. Initialize
+them at their Gitlinks with Git itself:
 
 ```sh
-python scripts/checkout_pinned_siblings.py
-python scripts/checkout_pinned_siblings.py --transport ssh
+git submodule update --init --checkout
 ```
 
-| Option | Meaning |
-| --- | --- |
-| `--transport https` or `--transport ssh` | The transport of the remote URLs. The default is HTTPS. |
-| `--git PATH` | The Git executable. The default is found on the absolute `PATH` directories. |
-| `--root PATH` | The host checkout. The default is the checkout of the script. |
-
-It resolves the manifest like the [check](#running-a-check) and creates
-one checkout per pin at `<parent of the host checkout>/<inventory directory>`,
-where [bootstrap](bootstrap.md) would place it. Each checkout is made with
-the commands, isolation settings, and time limits of the
-[remote scenario](#remote-scenario): only the pinned commit is fetched and
-checked out detached, `origin` is the canonical URL of the chosen
-transport, and the result must pass
-[checkout verification](#checkout-verification).
-
-Existing checkouts are never changed. Every sibling path must be new: if
-anything exists at one of them, every such path is reported and no Git
-command runs. To use contributor checkouts, bring them to the pinned
-commits yourself instead. A failure does not stop the repositories that
-follow it, and nothing is removed afterwards: whatever a failed checkout
-left stays for inspection and must be moved aside before the script runs
-again.
-
-| Exit status | Meaning |
-| --- | --- |
-| `0` | Every pinned commit was checked out and verified. |
-| `1` | The plan cannot be resolved, a sibling path already exists, or a checkout failed. |
-| `2` | Usage error. Nothing is checked out. |
-
-The new checkouts keep the isolation settings of the remote scenario in
-their local Git configuration, so no hook runs in them. In the sibling
-scenario, full integration verifies them like any other sibling checkout.
+Git clones each repository from the canonical HTTPS URL in `.gitmodules`
+and checks out the Gitlink with a detached `HEAD`. The hosted workflow
+also passes `-c protocol.file.allow=never`, so that no submodule URL can
+read a local path, and leaves out `--recursive`, because the workspace
+needs no nested submodules. In the existing scenario, full integration
+verifies the result like any other submodule checkout.
 
 ### Reproducing full integration
 
 A run is identified by the workspace revision and the pins that its
 [aggregated report](#aggregated-report) records. To reproduce a run of the
-hosted workflow, or a supported run on your own machine, start from an
-empty directory, so that the sibling checkouts are created at the pins:
+hosted workflow, or a supported run on your own machine, start from a
+fresh clone, so that the submodules are initialized at the pins:
 
 ```sh
-mkdir opentlv-full
+git clone https://github.com/OpenTLV/opentlv-workspace.git opentlv-full
 cd opentlv-full
-git clone https://github.com/OpenTLV/opentlv-workspace.git
-cd opentlv-workspace
 git switch --detach <workspace revision>
-python scripts/check_inventory.py
-python scripts/checkout_pinned_siblings.py
+python scripts/check_layout.py --revision <workspace revision>
+git -c protocol.file.allow=never submodule update --init --checkout
 python scripts/run_full_integration.py --core-smoke remote
 ```
 
@@ -924,8 +884,8 @@ To run full integration in CI, start the
 gh workflow run full-integration.yml --ref main -f core-smoke=remote
 ```
 
-The workflow checks the workspace revision of the chosen ref and the pins
-of its `integration.toml`. To check other pins, change them in a pull
+The workflow checks the workspace revision of the chosen ref and its
+Gitlinks. To check other pins, change them in a pull
 request, as [reviewing and changing pins](#reviewing-and-changing-pins)
 describes, and run the workflow on its branch before the merge.
 
@@ -936,8 +896,8 @@ scenario, the report and logs of a requested smoke under `core-smoke/`, and
 the aggregated report, replacing those of an earlier run. The aggregated
 report of an earlier run is removed before anything runs; if it cannot be
 removed, nothing runs and the run fails, so an old aggregated report never
-outlives a run. The checks change nothing else: the sibling scenario only
-inspects the existing checkouts, and the remote scenario removes its
+outlives a run. The checks change nothing else: the existing scenario
+only inspects the submodule checkouts, and the remote scenario removes its
 temporary directory before its check exits, also after a failure. The
 smoke only reads the Core checkout and removes its temporary directories,
 as [what the smoke changes](#what-the-smoke-changes) describes. Remotes are
@@ -1025,14 +985,14 @@ reports it with the same exit status as any other configuration error.
 Run it from any directory with the scenario as its argument:
 
 ```sh
-python scripts/run_core_smoke.py sibling
+python scripts/run_core_smoke.py existing
 python scripts/run_core_smoke.py remote
 python scripts/run_core_smoke.py remote --cmake "C:\Program Files\CMake\bin\cmake.exe"
 ```
 
 | Option | Meaning |
 | --- | --- |
-| `sibling` or `remote` | The [checkout scenario](#checkout-scenarios) of the Core checkout. The remote scenario fetches only the pinned Core commit. |
+| `existing` or `remote` | The [checkout scenario](#checkout-scenarios) of the Core checkout. The remote scenario fetches only the pinned Core commit. |
 | `--transport https` or `--transport ssh` | The transport of the remote URL in the remote scenario. The default is HTTPS. |
 | `--cmake PATH` | The CMake executable. CTest must be in the same directory. The default is found on the absolute `PATH` directories. |
 | `--git PATH` | The Git executable. The default is found on the absolute `PATH` directories. |
@@ -1071,11 +1031,11 @@ also when the smoke fails or is unavailable. Keys appear in this order:
 | Key | Value |
 | --- | --- |
 | `schema` | Always `"opentlv-core-smoke"`. |
-| `schema_version` | The report format version. The current version is `1`. |
+| `schema_version` | The report format version. The current version is `2`. |
 | `status` | `"passed"`, `"failed"`, or `"unavailable"`, as in the exit status table. |
-| `scenario` | `"sibling"` or `"remote"`. |
+| `scenario` | `"existing"` or `"remote"`. |
 | `workspace` | The [workspace evidence](#workspace-evidence), as in a provenance report. |
-| `repository` | The [repository entry](#repository-entries) of the Core repository, as in a provenance report, from the verification before the steps. `null` if the inventory or the manifest is invalid, Git is not found, or the manifest pins no Core repository. |
+| `repository` | The [repository entry](#repository-entries) of the Core repository, as in a provenance report, from the verification before the steps. `null` if `.gitmodules` or the Gitlinks are invalid, Git is not found, or the Gitlinks pin no Core repository. |
 | `toolchain` | The platform and the tools, described below. |
 | `steps` | One entry per step, in the order of the [supported commands](#supported-commands). |
 | `source_unchanged` | `true` if the Core checkout passed verification again after the steps, `false` if it did not, and `null` if no step ran. |
@@ -1145,6 +1105,10 @@ whether a toolchain is in that matrix. It records the toolchain in its
 report, so a statement about a platform can be limited to the
 configurations that a report shows.
 
+The records below predate workspace 0.2. They used the 0.1 layout, in
+which the existing scenario was called `sibling` and its checkouts were
+created next to the host by `scripts/checkout_pinned_siblings.py`.
+
 | Date | Platform | Toolchain | Run | Result |
 | --- | --- | --- | --- | --- |
 | 2026-12-07 | Windows 10 22H2 (10.0.19045), x86-64 | CMake 4.3.1-msvc1 of Visual Studio Community 2026 with its default generator, MSVC 19.52.37029.0 for C and C++ | Remote scenario, Core at `e5e559376b1063980c60f03342d9ed1d21a201b9` | All seven steps passed in 18 seconds, and the Core checkout was unchanged. With `CMAKE_GENERATOR` set to a generator that does not exist, `configure` failed with exit status 1 and no later step ran. |
@@ -1177,7 +1141,7 @@ shared libraries, which Core's CI also builds, have no recorded smoke.
 `scripts/release_snapshot.py` binds a Workspace release candidate to the
 evidence that it was integrated. Its snapshot is a small JSON file that
 names the candidate commit, the reviewed pins of that commit's
-`integration.toml`, and the passed
+Gitlinks, and the passed
 [aggregated reports](#aggregated-report) of Full integration of that
 commit. Anyone who has the candidate commit and the same reports can check
 the snapshot again with `verify`. The snapshot publishes nothing, changes
@@ -1220,23 +1184,23 @@ error for each, and writes the snapshot only if it finds none:
    given. The output must not change it or the evidence, as
    [what generating a snapshot changes](#what-generating-a-snapshot-changes)
    describes.
-2. The inventory and the manifest of the candidate must be valid, as
-   [validation](#validation) describes.
+2. The `.gitmodules` and Gitlinks of the candidate commit must be valid,
+   as [validation](layout.md#validation) describes.
 3. At least one report must be given. Each one is read once, and the
    SHA-256 digest of exactly the bytes that were read identifies it. A
    report is accepted only if it is a JSON object without a repeated key
    or a NaN or infinite number, and it is an aggregated report of version
-   `1` with the documented keys in their order that:
+   `2` with the documented keys in their order that:
    - says `"passed"` and lists no problem;
    - records the candidate commit as the workspace revision;
-   - records a documented transport and a smoke scenario of `"sibling"`,
+   - records a documented transport and a smoke scenario of `"existing"`,
      `"remote"`, or `null`;
-   - shows `sibling` and `remote` as passed with exit status `0` and their
-     reports `sibling.json` and `remote.json`, and the `core-smoke` run as
+   - shows `existing` and `remote` as passed with exit status `0` and their
+     reports `existing.json` and `remote.json`, and the `core-smoke` run as
      passed with `core-smoke/report.json` if the smoke was requested, and
      as `not-requested` without a report otherwise;
-   - lists exactly the pins of the candidate, once each and in inventory
-     order, each with the pinned revision as the actual revision of both
+   - lists exactly the pins of the candidate, once each and in
+     `.gitmodules` order, each with the pinned revision as the actual revision of both
      scenarios, `verified_in` both scenarios, the
      [runtime contract](#coverage) of the repository, and `runtime`
      coverage with the pinned revision as the actual revision of the smoke
@@ -1271,9 +1235,9 @@ two-space indentation, with the keys in this order:
 | Key | Value |
 | --- | --- |
 | `schema` | Always `"opentlv-workspace-release-snapshot"`. |
-| `schema_version` | The snapshot format version. The current version is `1`. |
+| `schema_version` | The snapshot format version. The current version is `2`. |
 | `workspace` | An object with `repository`, always `"github.com/OpenTLV/opentlv-workspace"`, and `revision`, the full commit SHA of the candidate. |
-| `repositories` | One object per pin of the candidate, in inventory order, with `directory`, the inventory `directory`, `repository`, the repository identity, and `revision`, the pinned commit. |
+| `repositories` | One object per pin of the candidate, in `.gitmodules` order, with `directory`, the directory of the submodule under `repos/`, `repository`, the repository identity, and `revision`, the pinned commit. |
 | `evidence` | One [evidence entry](#evidence-entries) per accepted report, ordered by platform `system` and `machine`, with `null` first, and then by digest. |
 
 #### Evidence entries
@@ -1282,20 +1246,20 @@ two-space indentation, with the keys in this order:
 | --- | --- |
 | `sha256` | The SHA-256 digest of the bytes of the report, in lowercase hexadecimal. |
 | `schema` | The `schema` of the report, `"opentlv-full-integration"`. |
-| `schema_version` | The `schema_version` of the report, `1`. |
+| `schema_version` | The `schema_version` of the report, `2`. |
 | `status` | The `status` of the report, always `"passed"`. |
 | `platform` | The `platform` of the report. |
 | `options` | The `options` of the report. |
-| `runs` | The outcome of each run of the report, by name: `sibling`, `remote`, and `core-smoke`. |
-| `coverage` | The coverage class of each pinned repository, by inventory directory, in inventory order. |
+| `runs` | The outcome of each run of the report, by name: `existing`, `remote`, and `core-smoke`. |
+| `coverage` | The coverage class of each pinned repository, by its directory under `repos/`, in `.gitmodules` order. |
 
-This example shows a candidate whose manifest pins two repositories.
+This example shows a candidate whose Gitlinks pin two repositories.
 The Linux and macOS report digests are illustrative.
 
 ```json
 {
   "schema": "opentlv-workspace-release-snapshot",
-  "schema_version": 1,
+  "schema_version": 2,
   "workspace": {
     "repository": "github.com/OpenTLV/opentlv-workspace",
     "revision": "884d5be534f7c8c9a3f312e369c65ff6a80f60e9"
@@ -1316,7 +1280,7 @@ The Linux and macOS report digests are illustrative.
     {
       "sha256": "3f0c2a5be7c1d7d4b1e2f3a4b5c6d7e8f90112233445566778899aabbccddeef",
       "schema": "opentlv-full-integration",
-      "schema_version": 1,
+      "schema_version": 2,
       "status": "passed",
       "platform": {
         "system": "Darwin",
@@ -1328,7 +1292,7 @@ The Linux and macOS report digests are illustrative.
         "core_smoke": null
       },
       "runs": {
-        "sibling": "passed",
+        "existing": "passed",
         "remote": "passed",
         "core-smoke": "not-requested"
       },
@@ -1340,7 +1304,7 @@ The Linux and macOS report digests are illustrative.
     {
       "sha256": "9a8b7c6d5e4f30211203f4e5d6c7b8a9f0e1d2c3b4a5968778695a4b3c2d1e0f",
       "schema": "opentlv-full-integration",
-      "schema_version": 1,
+      "schema_version": 2,
       "status": "passed",
       "platform": {
         "system": "Linux",
@@ -1352,7 +1316,7 @@ The Linux and macOS report digests are illustrative.
         "core_smoke": "remote"
       },
       "runs": {
-        "sibling": "passed",
+        "existing": "passed",
         "remote": "passed",
         "core-smoke": "passed"
       },
@@ -1416,7 +1380,7 @@ The output must therefore be outside the candidate checkout, or at a path
 in it that Git ignores, such as the default under `build/`. `generate`
 asks Git with `git check-ignore` after resolving links and `..`, and
 refuses any other path in the checkout: a tracked file such as
-`integration.toml`, also one in an ignored directory, a new file that Git
+`.gitmodules`, also one in an ignored directory, a new file that Git
 would see as untracked, the Git directory, and the checkout itself. It
 also refuses an output that is one of the `--evidence` files. In each case
 it writes nothing and exits with status `1`.
@@ -1427,7 +1391,7 @@ it writes nothing and exits with status `1`.
 same rules as the [provenance report version](#report-versioning). A
 consumer rejects a version that it does not support. Each evidence entry
 records the `schema` and `schema_version` of its report, and `generate`
-accepts only version `1` of the aggregated report; accepting another
+accepts only version `2` of the aggregated report; accepting another
 version of it is a change of the rules in this section.
 
 ## Platform limitations
@@ -1446,24 +1410,11 @@ run only on the configurations in its
 | Remote scenario | Needs network access to the host of each repository, and the server must allow fetching a commit by its SHA, as GitHub does for commits reachable from a branch. Git never prompts for credentials. |
 | Long paths on Windows | Git for Windows refuses paths longer than 260 characters unless `core.longpaths` is enabled. The remote scenario checks out under the system temporary directory, which lengthens every path; set `TMPDIR` to a shorter directory if a checkout fails for this reason. |
 | Open files on Windows | The temporary directory cannot be removed while another process, such as an antivirus scanner or a search indexer, holds a file in it. The run fails and names the directory, which can then be removed by hand. |
-| Links | A sibling checkout that is a symbolic link or, on Windows, a directory junction is reported as an alias and never used. |
-| Case-insensitive file systems | On the default file systems of Windows and macOS, a sibling checkout whose name differs from the inventory only in case is reported as a conflict and never used. |
+| Links | A submodule path that is a symbolic link or, on Windows, a directory junction is reported as an alias and never used. |
+| Case-insensitive file systems | On the default file systems of Windows and macOS, a submodule checkout whose name differs from its `.gitmodules` path only in case is reported as a conflict and never used. |
 | Report paths | Locations keep the path separator of the platform, `\` on Windows. Reports of the same run on Windows and on Linux or macOS therefore differ; compare reports from the same platform. |
 | Core smoke toolchain | Without CMake 3.15 or newer and CTest, the smoke is unavailable and gives no runtime coverage. Without a C99 or C++17 compiler, it fails. It builds static Release libraries with the default or `CMAKE_GENERATOR` generator only; shared libraries, other configurations, and cross builds are not covered. |
 | Core smoke on Windows | The Visual Studio generators build under the system temporary directory, which lengthens every path; set `TMPDIR` to a shorter directory if a build fails for this reason. |
-
-## Ordering
-
-Pins follow the [inventory order](inventory.md#ordering). Within an entry,
-write the keys in the order `host`, `owner`, `name`, `revision`. Comments
-are allowed and ignored.
-
-## Versioning
-
-`version` identifies the set of keys and rules in this document. Adding,
-removing, or renaming a key, or changing a rule so that a valid manifest
-becomes invalid or changes meaning, requires a new version. A tool rejects
-a version it does not support.
 
 ## Reviewing and changing pins
 
@@ -1481,19 +1432,24 @@ To change one or more pins:
    the host, for example with
    `git ls-remote https://github.com/<owner>/<name>.git refs/heads/main`,
    or with `git rev-parse origin/main` after a fetch in a clean checkout.
-3. In one pull request, replace the `revision` of each changed entry and
-   record the change in the [changelog](../CHANGELOG.md).
+3. In one pull request, check out each new commit inside its submodule,
+   for example with `git -C repos/<name> fetch origin <sha>` and
+   `git -C repos/<name> checkout --detach <sha>`, stage the Gitlink with
+   `git add --force -- repos/<name>`, and record the change in the
+   [changelog](../CHANGELOG.md). Review the staged pins with
+   `git diff --cached --ignore-submodules=none --submodule=log`.
 4. In the pull request description, list for each changed pin the
    repository, the old and new SHA, where the new commit comes from, such
    as the merged pull request or release, and a compare link of the form
    `https://github.com/<owner>/<name>/compare/<old>...<new>`.
-5. Run the [validation](#validation) and the remaining
+5. Run the [validation](layout.md#validation) and the remaining
    [local checks](development.md#run-the-local-checks).
 
 The reviewer confirms that:
 
-- Each new SHA in the manifest matches the SHA in the description,
-  character for character.
+- Each new Gitlink matches the SHA in the description, character for
+  character. The pull request diff shows each Gitlink as
+  `Subproject commit <sha>`.
 - Each commit belongs to the named repository and is reachable from its
   default branch, for example with
   `git merge-base --is-ancestor <new> origin/main` after a fetch.
@@ -1510,28 +1466,11 @@ The reviewer confirms that:
 
 The pull request review is the pin review. Its approval and the merge
 commit record who reviewed which revisions. A pin is never changed in a
-pull request that has another purpose, except when the inventory changes
-and the added repository needs its first pin.
-
-## Validation
-
-`scripts/check_inventory.py` validates the manifest together with the
-inventory and the editor workspace:
-
-```sh
-python scripts/check_inventory.py
-```
-
-It reports every rule violation in this document, including missing,
-extra, duplicate, non-canonical, and out-of-order pins, with one line for
-each problem that names the file, the entry, and the rule. While the
-inventory is invalid, it checks only the manifest's own rules and reports
-that the pins were not compared with the inventory. The exit status is `0`
-if all files are valid, `1` if it finds a problem, and `2` for a usage
-error. The `check-inventory` pre-commit hook and CI run it, as described in
-[inventory validation](inventory.md#validation).
+pull request that has another purpose, except when a submodule is added
+and needs its first pin, as
+[changing the managed repositories](layout.md#changing-the-managed-repositories)
+describes.
 
 [#75]: https://github.com/OpenTLV/opentlv-workspace/issues/75
 [Full integration #1]: https://github.com/OpenTLV/opentlv-workspace/actions/runs/48044184923
 [Full integration #2]: https://github.com/OpenTLV/opentlv-workspace/actions/runs/48044264617
-[TOML 1.0]: https://toml.io/en/v1.0.0

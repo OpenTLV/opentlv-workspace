@@ -28,7 +28,6 @@ from tests.support import (
     commit_all,
     isolate_git,
     make_host,
-    run_git,
     snapshot,
     write_text,
 )
@@ -57,7 +56,6 @@ class ReleaseGateScriptTest(unittest.TestCase):
         isolate_git(self, self.base)
         self.host = make_host(self.base / "candidate")
         write_text(self.host / ".gitignore", "build/\n")
-        run_git("init", "--quiet", "--initial-branch=main", cwd=self.host)
         self.revision = commit_all(self.host, "Add the candidate")
         self.evidence = self.base / "evidence"
         for scenario in SMOKE_SCENARIOS:
@@ -106,7 +104,7 @@ class ReleaseGateScriptTest(unittest.TestCase):
         self.assertIn("The candidate passed the release gate.", result.stdout)
         self.assertEqual(
             sorted(path.name for path in self.output.iterdir()),
-            ["snapshot-remote.json", "snapshot-sibling.json"],
+            ["snapshot-existing.json", "snapshot-remote.json"],
         )
         for scenario in SMOKE_SCENARIOS:
             path = self.output / f"snapshot-{scenario}.json"

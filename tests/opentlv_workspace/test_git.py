@@ -15,7 +15,6 @@ from unittest import mock
 from opentlv_workspace.git import (
     REPOSITORY_ENVIRONMENT,
     GitError,
-    clone_git,
     discover_git,
     executable_name,
     find_git,
@@ -233,10 +232,8 @@ class QueryGitTest(unittest.TestCase):
         completed = subprocess.CompletedProcess([], 0, stdout="", stderr="")
         kept = {"GIT_SSH_COMMAND": "ssh", "GIT_CONFIG_GLOBAL": "config"}
         variables = {name: "elsewhere" for name in REPOSITORY_ENVIRONMENT}
-        destination = Path(os.path.abspath("parent")) / "opentlv"
         calls = {
             "query": lambda: query_git(Path("git"), Path("repo"), "remote"),
-            "clone": lambda: clone_git(Path("git"), "url", destination),
             "bounded": lambda: run_bounded(
                 Path("git"), Path("repo"), "fetch", timeout=5
             ),
@@ -250,16 +247,6 @@ class QueryGitTest(unittest.TestCase):
                 self.assertEqual(REPOSITORY_ENVIRONMENT & env.keys(), set())
                 for key, value in kept.items():
                     self.assertEqual(env[key], value)
-
-    def test_clone_has_no_time_limit_and_runs_from_the_parent(self) -> None:
-        completed = subprocess.CompletedProcess([], 0, stdout="", stderr="")
-        destination = Path(os.path.abspath("parent")) / "opentlv"
-        with mock.patch("subprocess.run", return_value=completed) as run:
-            self.assertIs(clone_git(Path("git"), "url", destination), completed)
-        kwargs = run.call_args.kwargs
-        self.assertIsNone(kwargs["timeout"])
-        self.assertEqual(kwargs["cwd"], destination.parent)
-        self.assertIs(kwargs["stdin"], subprocess.DEVNULL)
 
     def test_failure_exit_status_is_returned(self) -> None:
         completed = subprocess.CompletedProcess([], 128, stdout="", stderr="fatal")

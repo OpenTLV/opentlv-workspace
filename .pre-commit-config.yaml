@@ -95,12 +95,15 @@ repos:
 
       # Workspace checks. They run the workspace's own standard-library code
       # with the Python of the active environment and work offline.
-      - id: check-inventory
-        name: Check repository inventory and editor workspace
-        entry: python scripts/check_inventory.py
+      # The layout check reads .gitmodules and the Gitlinks from the index.
+      # It always runs, because the staged-file list that pre-commit uses
+      # omits Gitlink-only changes when .gitmodules sets ignore = all.
+      - id: check-layout
+        name: Check submodule layout and editor workspace
+        entry: python scripts/check_layout.py
         language: system
         pass_filenames: false
-        files: ^(repositories\.toml|opentlv\.code-workspace|integration\.toml|scripts/.*\.py)$
+        always_run: true
       # The workspace tests are not a hook: the full suite takes minutes.
       # Run them with python scripts/run_tests.py. The required Tests
       # workflow runs them on every pull request. See docs/testing.md.

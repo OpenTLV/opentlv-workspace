@@ -14,8 +14,8 @@ from opentlv_workspace.editor import (
     expected_folders,
     validate_editor_workspace,
 )
-from opentlv_workspace.inventory import INVENTORY_FILE, Repository, read_inventory
-from tests.support import REPOSITORY_ROOT, write_text
+from opentlv_workspace.submodules import Repository, read_submodules
+from tests.support import REPOSITORY_ROOT, SYSTEM_GIT, isolate_git, write_text
 
 PREFIX = f"{WORKSPACE_FILE}: "
 REPOSITORIES = (
@@ -23,8 +23,8 @@ REPOSITORIES = (
     Repository("github.com", "OpenTLV", "opentlv", "opentlv"),
 )
 HOST = {"name": "opentlv-workspace", "path": "."}
-GITHUB = {"name": ".github", "path": "../.github"}
-OPENTLV = {"name": "opentlv", "path": "../opentlv"}
+GITHUB = {"name": ".github", "path": "repos/.github"}
+OPENTLV = {"name": "opentlv", "path": "repos/opentlv"}
 
 
 def problems(data: object, repositories=REPOSITORIES) -> list[str]:
@@ -37,11 +37,17 @@ class RepositoryFilesTest(unittest.TestCase):
         extra = Repository("github.com", "OpenTLV", "example", "Tools")
         self.assertEqual(
             expected_folders([REPOSITORIES[0], extra, REPOSITORIES[1]]),
-            [GITHUB, OPENTLV, HOST, {"name": "Tools", "path": "../Tools"}],
+            [GITHUB, OPENTLV, HOST, {"name": "Tools", "path": "repos/Tools"}],
         )
 
-    def test_repository_workspace_matches_repository_inventory(self) -> None:
-        repositories = read_inventory(REPOSITORY_ROOT / INVENTORY_FILE).repositories
+    @unittest.skipIf(SYSTEM_GIT is None, "Git is not installed")
+    def test_repository_workspace_matches_repository_submodules(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            isolate_git(self, Path(directory))
+            assert SYSTEM_GIT is not None
+            result = read_submodules(REPOSITORY_ROOT, SYSTEM_GIT)
+        self.assertTrue(result.valid)
+        repositories = result.repositories
         path = REPOSITORY_ROOT / WORKSPACE_FILE
         diagnostics = check_editor_workspace(path, repositories)
         self.assertEqual([str(item) for item in diagnostics], [])
@@ -135,7 +141,7 @@ class StructureTest(unittest.TestCase):
 
     def test_malformed_roots(self) -> None:
         folders = [
-            "../opentlv",
+            "repos/opentlv",
             {"path": "."},
             {"name": "x", "path": "", "uri": "file:///x"},
         ]
@@ -151,7 +157,7 @@ class StructureTest(unittest.TestCase):
             ],
         )
 
-    def test_without_inventory_only_structure_is_checked(self) -> None:
+    def test_without_submodules_only_structure_is_checked(self) -> None:
         drifted = {"folders": [HOST, OPENTLV, OPENTLV]}
         self.assertEqual(problems(drifted, repositories=None), [])
         self.assertEqual(len(problems({"folders": "x"}, repositories=None)), 1)
@@ -163,9 +169,9 @@ class RootDriftTest(unittest.TestCase):
             problems({"folders": []}),
             [
                 PREFIX + "folders: missing the managed root "
-                "{'name': '.github', 'path': '../.github'}",
+                "{'name': '.github', 'path': 'repos/.github'}",
                 PREFIX + "folders: missing the managed root "
-                "{'name': 'opentlv', 'path': '../opentlv'}",
+                "{'name': 'opentlv', 'path': 'repos/opentlv'}",
                 PREFIX + "folders: missing the host root "
                 "{'name': 'opentlv-workspace', 'path': '.'}",
             ],
@@ -176,7 +182,7 @@ class RootDriftTest(unittest.TestCase):
             problems({"folders": [HOST, OPENTLV]}),
             [
                 PREFIX + "folders: missing the managed root "
-                "{'name': '.github', 'path': '../.github'}"
+                "{'name': '.github', 'path': 'repos/.github'}"
             ],
         )
 
@@ -190,12 +196,12 @@ class RootDriftTest(unittest.TestCase):
         )
 
     def test_extra_root(self) -> None:
-        extra = {"name": "tools", "path": "../tools"}
+        extra = {"name": "tools", "path": "repos/tools"}
         self.assertEqual(
             problems({"folders": [HOST, GITHUB, OPENTLV, extra]}),
             [
-                PREFIX + "folders: root 4 (../tools): is not in the inventory; "
-                "add an inventory entry first, or remove the root"
+                PREFIX + "folders: root 4 (repos/tools): is not a managed submodule; "
+                "add the submodule first, or remove the root"
             ],
         )
 
@@ -209,29 +215,29 @@ class RootDriftTest(unittest.TestCase):
                     [
                         PREFIX + f"folders: root 3 ({path}): uses an absolute "
                         "path; roots use paths relative to the workspace file, "
-                        "such as '../<directory>'",
+                        "such as 'repos/<name>'",
                         PREFIX + "folders: missing the managed root "
-                        "{'name': 'opentlv', 'path': '../opentlv'}",
+                        "{'name': 'opentlv', 'path': 'repos/opentlv'}",
                     ],
                 )
 
     def test_non_canonical_path(self) -> None:
-        for path in ("..\\opentlv", "../opentlv/"):
+        for path in ("repos\\opentlv", "repos/opentlv/"):
             with self.subTest(path=path):
                 folder = {"name": "opentlv", "path": path}
                 found = problems({"folders": [HOST, GITHUB, folder]})
                 self.assertIn(
                     PREFIX + f"folders: root 3 ({path}): write the path as "
-                    "'../opentlv', with forward slashes and no trailing slash",
+                    "'repos/opentlv', with forward slashes and no trailing slash",
                     found,
                 )
 
     def test_wrong_name(self) -> None:
-        folder = {"name": "OpenTLV", "path": "../opentlv"}
+        folder = {"name": "OpenTLV", "path": "repos/opentlv"}
         self.assertEqual(
             problems({"folders": [GITHUB, folder, HOST]}),
             [
-                PREFIX + "folders: root 2 (../opentlv): has the name 'OpenTLV'; "
+                PREFIX + "folders: root 2 (repos/opentlv): has the name 'OpenTLV'; "
                 "expected 'opentlv'"
             ],
         )
@@ -250,7 +256,7 @@ class RootDriftTest(unittest.TestCase):
         self.assertEqual(
             problems({"folders": [HOST, GITHUB, OPENTLV, OPENTLV]}),
             [
-                PREFIX + "folders: root 4 (../opentlv): duplicates an earlier "
+                PREFIX + "folders: root 4 (repos/opentlv): duplicates an earlier "
                 "root with the same path"
             ],
         )
@@ -260,7 +266,7 @@ class RootDriftTest(unittest.TestCase):
             problems({"folders": [HOST, GITHUB, OPENTLV]}),
             [
                 PREFIX + "folders: roots are out of order; sort all roots by name, "
-                "ignoring case: ../.github, ../opentlv, ."
+                "ignoring case: repos/.github, repos/opentlv, ."
             ],
         )
 

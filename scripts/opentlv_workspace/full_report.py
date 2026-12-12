@@ -10,7 +10,7 @@ docs/integration.md. It records:
 
 - the execution identity of the run: the workspace revision that the
   accepted evidence agrees on, the options, and the platform;
-- one entry per run, sibling, remote, and the Core smoke, with its scope,
+- one entry per run, existing, remote, and the Core smoke, with its scope,
   outcome, exit status, and the path of its report;
 - one entry per pinned repository with the pinned and the actual revision
   that each run found, the scenarios that verified its checkout, its runtime
@@ -50,7 +50,7 @@ from opentlv_workspace.provenance import RunStatus, make_redactor
 from opentlv_workspace.remotes import Transport
 
 SCHEMA = "opentlv-full-integration"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 # The aggregated report, in the output directory.
 REPORT_NAME = "full-integration.json"

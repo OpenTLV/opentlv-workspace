@@ -20,7 +20,6 @@ from tests.support import (
     commit_all,
     isolate_git,
     make_host,
-    run_git,
     snapshot,
     write_text,
 )
@@ -48,7 +47,6 @@ class ReleaseSnapshotScriptTest(unittest.TestCase):
         isolate_git(self, self.base)
         self.host = make_host(self.base / "candidate")
         write_text(self.host / ".gitignore", "build/\n")
-        run_git("init", "--quiet", "--initial-branch=main", cwd=self.host)
         self.revision = commit_all(self.host, "Add the candidate")
         self.evidence = self.base / "evidence" / "full-integration.json"
         self.evidence.parent.mkdir()
@@ -121,7 +119,7 @@ class ReleaseSnapshotScriptTest(unittest.TestCase):
 
     def test_output_in_the_checkout_that_git_does_not_ignore_fails(self) -> None:
         before = snapshot(self.host)
-        for name in ("integration.toml", "README.md"):
+        for name in (".gitmodules", "README.md"):
             with self.subTest(name):
                 result = run(
                     "generate",

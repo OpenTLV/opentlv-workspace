@@ -45,14 +45,12 @@ from tests.opentlv_workspace.test_snapshot import OTHER, full_evidence
 from tests.support import (
     REPOSITORY_ROOT,
     SYSTEM_GIT,
-    VALID_PINS,
     commit_all,
     full_report_violations,
     isolate_git,
     make_host,
-    manifest_text,
     report_violations,
-    run_git,
+    set_gitlinks,
     smoke_report_violations,
     snapshot,
     write_text,
@@ -159,7 +157,7 @@ def write_artifact(
             revision, smoke=smoke, system=platform.system, machine=platform.machine
         ),
     )
-    for checked in ("sibling", "remote"):
+    for checked in ("existing", "remote"):
         write_json(
             base / f"{checked}.json", make_report(checked, workspace_revision=revision)
         )
@@ -237,15 +235,15 @@ class JobProblemsTest(unittest.TestCase):
                 "full-remote / full integration (windows-2022)",
                 "full-remote / full integration (macos-15)",
                 "full-remote / full-integration",
-                "full-sibling / full integration (ubuntu-24.04)",
-                "full-sibling / full integration (windows-2022)",
-                "full-sibling / full integration (macos-15)",
-                "full-sibling / full-integration",
+                "full-existing / full integration (ubuntu-24.04)",
+                "full-existing / full integration (windows-2022)",
+                "full-existing / full integration (macos-15)",
+                "full-existing / full-integration",
             ),
         )
 
     def test_jobs_that_did_not_pass_at_the_candidate_are_rejected(self) -> None:
-        macos = "full-sibling / full integration (macos-15)"
+        macos = "full-existing / full integration (macos-15)"
         aggregate = "full-remote / full-integration"
 
         def job(name: str) -> Callable[[dict[str, Any]], dict[str, Any]]:
@@ -319,7 +317,7 @@ class ArtifactProblemsTest(unittest.TestCase):
             required_artifacts(),
             tuple(
                 f"full-integration-{scenario}-{image}"
-                for scenario in ("remote", "sibling")
+                for scenario in ("remote", "existing")
                 for image in ("ubuntu-24.04", "windows-2022", "macos-15")
             ),
         )
@@ -471,7 +469,6 @@ class CheckReleaseGateTest(unittest.TestCase):
         isolate_git(self, self.base)
         self.host = make_host(self.base / "candidate")
         write_text(self.host / ".gitignore", "build/\n")
-        run_git("init", "--quiet", "--initial-branch=main", cwd=self.host)
         self.revision = commit_all(self.host, "Add the candidate")
         self.evidence = self.base / "evidence"
         for scenario in SMOKE_SCENARIOS:
@@ -576,7 +573,7 @@ class CheckReleaseGateTest(unittest.TestCase):
         )
 
     def test_evidence_of_another_revision_is_rejected(self) -> None:
-        base = self.artifact("sibling", "windows-2022")
+        base = self.artifact("existing", "windows-2022")
         for name in ("full-integration.json", "remote.json", "core-smoke/report.json"):
             mutate(base / name, lambda r: r["workspace"].update(revision=OTHER))
         self.assert_rejected(
@@ -587,8 +584,7 @@ class CheckReleaseGateTest(unittest.TestCase):
         )
 
     def test_stale_pins_are_rejected(self) -> None:
-        pins = [VALID_PINS[0], {**VALID_PINS[1], "revision": "e" * 40}]
-        write_text(self.host / "integration.toml", manifest_text(pins))
+        set_gitlinks(self.host, {"repos/opentlv": "e" * 40})
         self.revision = commit_all(self.host, "Change the Core pin")
         mutate(self.run_file, lambda r: r.update(head_sha=self.revision))
         mutate(
@@ -611,8 +607,8 @@ class CheckReleaseGateTest(unittest.TestCase):
                     )
         self.assert_rejected(
             self.check(),
-            "expects another repository or revision than integration.toml for opentlv",
-            "expects another Core repository or revision than integration.toml",
+            "expects another repository or revision than the Gitlinks for opentlv",
+            "expects another Core repository or revision than the Gitlinks",
             f'repositories[1].revision is "{"2" * 40}", not "{"e" * 40}"',
         )
 
@@ -630,14 +626,14 @@ class CheckReleaseGateTest(unittest.TestCase):
 
     def test_missing_and_malformed_reports_are_rejected(self) -> None:
         linux = self.artifact("remote", "ubuntu-24.04")
-        windows = self.artifact("sibling", "windows-2022")
-        (linux / "sibling.json").unlink()
+        windows = self.artifact("existing", "windows-2022")
+        (linux / "existing.json").unlink()
         (linux / "core-smoke" / "report.json").write_text("{", encoding="utf-8")
         mutate(windows / "remote.json", lambda r: r.update(extra=1))
         mutate(windows / "core-smoke" / "report.json", lambda r: r.pop("steps"))
         self.assert_rejected(
             self.check(),
-            f"{linux / 'sibling.json'}: cannot be read",
+            f"{linux / 'existing.json'}: cannot be read",
             f"{linux / 'core-smoke' / 'report.json'}: is not UTF-8 encoded JSON",
             f"{windows / 'remote.json'}: does not follow the documented format",
             f"{windows / 'core-smoke' / 'report.json'}: does not follow the "
@@ -645,7 +641,7 @@ class CheckReleaseGateTest(unittest.TestCase):
         )
 
     def test_failed_scenario_and_smoke_reports_are_rejected(self) -> None:
-        linux = self.artifact("sibling", "ubuntu-24.04")
+        linux = self.artifact("existing", "ubuntu-24.04")
         write_json(
             linux / "remote.json",
             make_report("remote", status="failed", workspace_revision=self.revision),
@@ -653,7 +649,7 @@ class CheckReleaseGateTest(unittest.TestCase):
         write_json(
             linux / "core-smoke" / "report.json",
             make_smoke_report(
-                "sibling", status="failed", workspace_revision=self.revision
+                "existing", status="failed", workspace_revision=self.revision
             ),
         )
         self.assert_rejected(
@@ -668,11 +664,11 @@ class CheckReleaseGateTest(unittest.TestCase):
         windows = self.artifact("remote", "windows-2022")
         shutil.rmtree(windows)
         shutil.copytree(self.artifact("remote", "ubuntu-24.04"), windows)
-        # The sibling run uploads reports of a remote smoke.
-        sibling = self.artifact("sibling", "ubuntu-24.04")
+        # The existing run uploads reports of a remote smoke.
+        existing = self.artifact("existing", "ubuntu-24.04")
         for name in ("full-integration.json", "core-smoke/report.json"):
             shutil.copyfile(
-                self.artifact("remote", "ubuntu-24.04") / name, sibling / name
+                self.artifact("remote", "ubuntu-24.04") / name, existing / name
             )
         self.assert_rejected(
             self.check(),
@@ -680,10 +676,10 @@ class CheckReleaseGateTest(unittest.TestCase):
             "x86_64, not Windows AMD64 of windows-2022",
             f"{windows / 'core-smoke' / 'report.json'}: ran on Linux x86_64, not "
             "on Windows AMD64 of windows-2022",
-            f"{sibling / 'full-integration.json'}: records the Core smoke scenario "
-            '"remote", not "sibling"',
-            f"{sibling / 'core-smoke' / 'report.json'}: records the 'remote' "
-            "scenario, not 'sibling'",
+            f"{existing / 'full-integration.json'}: records the Core smoke scenario "
+            '"remote", not "existing"',
+            f"{existing / 'core-smoke' / 'report.json'}: records the 'remote' "
+            "scenario, not 'existing'",
         )
 
     def test_smoke_evidence_on_macos_is_rejected(self) -> None:

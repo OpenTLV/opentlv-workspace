@@ -4,7 +4,7 @@
 """Generate or verify the release snapshot of a Workspace candidate.
 
 The snapshot binds the candidate commit of the host checkout to the
-reviewed pins of its integration.toml and to passed Full integration
+reviewed pins of its Gitlinks and to passed Full integration
 evidence of that commit, as described in the "Release snapshot" section of
 docs/integration.md:
 
@@ -29,7 +29,6 @@ import argparse
 import sys
 from pathlib import Path
 
-from opentlv_workspace.manifest import revision_problem
 from opentlv_workspace.provenance import write_report
 from opentlv_workspace.snapshot import (
     SNAPSHOT_PATH,
@@ -37,6 +36,7 @@ from opentlv_workspace.snapshot import (
     generate_snapshot,
     verify_snapshot,
 )
+from opentlv_workspace.submodules import revision_problem
 
 DEFAULT_ROOT = Path(__file__).resolve().parent.parent
 

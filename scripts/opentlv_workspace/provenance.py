@@ -7,11 +7,13 @@ A run records which workspace revision checked which checkouts, what each
 check found, and every problem, as defined in the "Provenance reports"
 section of docs/integration.md:
 
-1. The integration plan is resolved from the inventory and the manifest.
+1. The integration plan is resolved from ``.gitmodules`` and the Gitlinks
+   of the host's ``HEAD`` commit.
 2. The host checkout is checked, so that its ``HEAD`` commit identifies the
    run: it must be the root of a Git work tree with a commit checked out,
-   no tracked file hidden from ``git status``, and no uncommitted change or
-   untracked file.
+   no tracked file hidden from ``git status``, no uncommitted change or
+   untracked file, and no staged Gitlink change. Submodule work trees are
+   not part of this check.
 3. The checkouts of the chosen scenario are selected and verified with
    :mod:`opentlv_workspace.selection`.
 
@@ -40,7 +42,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
-from opentlv_workspace.bootstrap import HOST_SOURCE
+from opentlv_workspace.checkouts import HOST_SOURCE
 from opentlv_workspace.diagnostics import Diagnostic
 from opentlv_workspace.git import Git, GitError, discover_git, query_git
 from opentlv_workspace.remotes import DEFAULT_TRANSPORT, Transport
@@ -52,19 +54,20 @@ from opentlv_workspace.selection import (
     SelectedCheckout,
     plan_integration,
     remote_checkouts,
-    select_siblings,
+    select_existing,
 )
 from opentlv_workspace.verification import (
     Check,
     Outcome,
     change_problem,
     check_outcome,
+    gitlink_problem,
     hidden_problem,
     read_head,
 )
 
 SCHEMA = "opentlv-integration-provenance"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 # The checks of the host checkout, in the order they run. Its origin is not
 # checked; the workspace revision alone identifies the run.
@@ -215,8 +218,8 @@ def collect_evidence(
     directory: Path | None = None
     if plan is not None:
         components = plan.components
-        if scenario is Scenario.SIBLING:
-            selection = select_siblings(plan)
+        if scenario is Scenario.EXISTING:
+            selection = select_existing(plan)
             checkouts, directory = selection.checkouts, selection.directory
             diagnostics.extend(selection.diagnostics)
         else:
@@ -264,12 +267,16 @@ def inspect_workspace(root: Path, git: Path) -> WorkspaceEvidence:
             )
         if problem is None:
             failed = Check.CLEAN_WORK_TREE
-            problem = change_problem(
-                root,
-                git,
+            advice = (
                 "the workspace revision does not identify them. Commit, stash, "
-                "or move them aside",
+                "or move them aside"
             )
+            # Submodule work trees are not part of the workspace revision:
+            # the existing scenario verifies each one against its pin, and
+            # the remote scenario does not use them. Staged Gitlinks are.
+            problem = change_problem(
+                root, git, advice, ignore_submodules="all"
+            ) or gitlink_problem(root, git, advice)
     except GitError as error:
         problem = f"cannot be verified with Git: {error}"
     if problem is None:

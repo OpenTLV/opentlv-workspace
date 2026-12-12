@@ -5,7 +5,7 @@
 # reviewed candidate commit and changelog version. The candidate job
 # captures that commit once and validates its release notes.
 # Full integration then runs twice at that commit, with the Core smoke in
-# the remote and in the sibling scenario. The read-only `release-gate` job
+# the remote and in the existing scenario. The read-only `release-gate` job
 # checks the run, its jobs, its artifacts, and every report, and uploads
 # one release snapshot per Full integration run. A separate job attests
 # both snapshots before the protected job signs the tag and publishes.
@@ -103,15 +103,15 @@ jobs:
     with:
       core-smoke: remote
 
-  full-sibling:
+  full-existing:
     needs: candidate
     uses: ./.github/workflows/full-integration.yml  # zizmor: ignore[self-repository]
     with:
-      core-smoke: sibling
+      core-smoke: existing
 
   release-gate:
     name: release-gate
-    needs: [candidate, full-remote, full-sibling]
+    needs: [candidate, full-remote, full-existing]
     # Run also when a job that it needs failed, was cancelled, or was
     # skipped, so that this check never passes or goes missing in those
     # cases.
@@ -129,13 +129,13 @@ jobs:
         env:
           CANDIDATE_RESULT: ${{ needs.candidate.result }}
           REMOTE_RESULT: ${{ needs.full-remote.result }}
-          SIBLING_RESULT: ${{ needs.full-sibling.result }}
+          EXISTING_RESULT: ${{ needs.full-existing.result }}
           CANDIDATE_SHA: ${{ needs.candidate.outputs.sha }}
         run: |
-          echo "candidate: $CANDIDATE_RESULT, full-remote: $REMOTE_RESULT, full-sibling: $SIBLING_RESULT"
+          echo "candidate: $CANDIDATE_RESULT, full-remote: $REMOTE_RESULT, full-existing: $EXISTING_RESULT"
           test "$CANDIDATE_RESULT" = success
           test "$REMOTE_RESULT" = success
-          test "$SIBLING_RESULT" = success
+          test "$EXISTING_RESULT" = success
           test "$CANDIDATE_SHA" = "$GITHUB_SHA"
       # Check out the commit of the run, which the step above requires to be
       # the captured candidate, so that only that commit's code runs here.
@@ -202,7 +202,7 @@ jobs:
         with:
           subject-path: |
             ${{ runner.temp }}/release-snapshots/snapshot-remote.json
-            ${{ runner.temp }}/release-snapshots/snapshot-sibling.json
+            ${{ runner.temp }}/release-snapshots/snapshot-existing.json
 
   publish:
     needs: [candidate, release-gate, attest]

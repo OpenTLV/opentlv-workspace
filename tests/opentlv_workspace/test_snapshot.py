@@ -36,12 +36,13 @@ from tests.opentlv_workspace.test_full_integration import (
 )
 from tests.support import (
     SYSTEM_GIT,
+    break_submodules,
     commit_all,
     full_report_violations,
     isolate_git,
     make_host,
-    manifest_text,
     run_git,
+    set_gitlinks,
     snapshot,
     write_text,
 )
@@ -65,19 +66,19 @@ def full_evidence(
     runtime = smoke is not None
     return {
         "schema": "opentlv-full-integration",
-        "schema_version": 1,
+        "schema_version": 2,
         "status": "passed",
         "workspace": {"revision": revision},
         "options": {"transport": "https", "core_smoke": smoke},
         "platform": {"system": system, "machine": machine, "python": "3.11.9"},
         "runs": [
             {
-                "name": "sibling",
+                "name": "existing",
                 "scope": "checkout-provenance",
-                "scenario": "sibling",
+                "scenario": "existing",
                 "outcome": "passed",
                 "exit_status": 0,
-                "report": "sibling.json",
+                "report": "existing.json",
             },
             {
                 "name": "remote",
@@ -101,8 +102,8 @@ def full_evidence(
                 "directory": ".github",
                 "repository": "github.com/OpenTLV/.github",
                 "revision": GITHUB,
-                "actual": {"sibling": GITHUB, "remote": GITHUB, "core-smoke": None},
-                "verified_in": ["sibling", "remote"],
+                "actual": {"existing": GITHUB, "remote": GITHUB, "core-smoke": None},
+                "verified_in": ["existing", "remote"],
                 "contract": "none",
                 "coverage": "checkout-only",
             },
@@ -111,17 +112,17 @@ def full_evidence(
                 "repository": "github.com/OpenTLV/opentlv",
                 "revision": CORE,
                 "actual": {
-                    "sibling": CORE,
+                    "existing": CORE,
                     "remote": CORE,
                     "core-smoke": CORE if runtime else None,
                 },
-                "verified_in": ["sibling", "remote"],
+                "verified_in": ["existing", "remote"],
                 "contract": "core-smoke",
                 "coverage": "runtime" if runtime else "checkout-only",
             },
         ],
         "durations_ms": {
-            "sibling": 412,
+            "existing": 412,
             "remote": 2871,
             "core-smoke": 655 if runtime else None,
             "total": 3964,
@@ -169,7 +170,7 @@ class EvidenceProblemsTest(unittest.TestCase):
         return evidence_problems(report, PINS, WORKSPACE_REVISION)
 
     def test_passed_report_with_and_without_smoke_is_accepted(self) -> None:
-        for smoke in ("remote", "sibling", None):
+        for smoke in ("remote", "existing", None):
             with self.subTest(smoke=smoke):
                 report = full_evidence(WORKSPACE_REVISION, smoke=smoke)
                 self.assertEqual(self.problems(report), [])
@@ -178,7 +179,7 @@ class EvidenceProblemsTest(unittest.TestCase):
         report = full_evidence(WORKSPACE_REVISION, system=None, machine=None)
         report["options"]["transport"] = "ssh"
         report["durations_ms"] = {
-            "sibling": None,
+            "existing": None,
             "remote": 0,
             "core-smoke": 1,
             "total": 7,
@@ -221,7 +222,7 @@ class EvidenceProblemsTest(unittest.TestCase):
             ),
             "verified in one scenario": (
                 "repositories[0].verified_in has 1 entries, not 2",
-                lambda r: r["repositories"][0].update(verified_in=["sibling"]),
+                lambda r: r["repositories"][0].update(verified_in=["existing"]),
             ),
             "incomplete coverage": (
                 'repositories[1].coverage is "incomplete", not "runtime"',
@@ -250,11 +251,11 @@ class EvidenceProblemsTest(unittest.TestCase):
                 ),
             ),
             "other schema": (
-                "is not an opentlv-full-integration report of version 1",
+                "is not an opentlv-full-integration report of version 2",
                 lambda r: r.update(schema="opentlv-integration-provenance"),
             ),
             "version as boolean": (
-                "is not an opentlv-full-integration report of version 1",
+                "is not an opentlv-full-integration report of version 2",
                 lambda r: r.update(schema_version=True),
             ),
             "unknown key": (
@@ -279,7 +280,7 @@ class EvidenceProblemsTest(unittest.TestCase):
             ),
             "negative duration": (
                 "durations_ms must be an object",
-                lambda r: r["durations_ms"].update(sibling=-1),
+                lambda r: r["durations_ms"].update(existing=-1),
             ),
             "no total duration": (
                 "durations_ms must be an object",
@@ -323,7 +324,7 @@ class AggregatedReportCompatibilityTest(FakeCheckTest):
                 )
 
     def test_failed_run_is_rejected(self) -> None:
-        self.behave(sibling=failed(Scenario.SIBLING), remote=passed(Scenario.REMOTE))
+        self.behave(existing=failed(Scenario.EXISTING), remote=passed(Scenario.REMOTE))
         problems = evidence_problems(self.aggregate(), PINS, WORKSPACE_REVISION)
         self.assertIn("says 'failed', not 'passed'", problems[0])
 
@@ -389,7 +390,6 @@ class CandidateTest(unittest.TestCase):
         """Create a committed host checkout that pins :data:`PINS`."""
         host = make_host(parent)
         write_text(host / ".gitignore", "build/\n")
-        run_git("init", "--quiet", "--initial-branch=main", cwd=host)
         commit_all(host, "Add the candidate")
         return host
 
@@ -430,7 +430,7 @@ class GenerateSnapshotTest(CandidateTest):
             snapshot_,
             {
                 "schema": "opentlv-workspace-release-snapshot",
-                "schema_version": 1,
+                "schema_version": 2,
                 "workspace": {
                     "repository": "github.com/OpenTLV/opentlv-workspace",
                     "revision": self.revision,
@@ -451,7 +451,7 @@ class GenerateSnapshotTest(CandidateTest):
                     {
                         "sha256": self.digest(self.macos),
                         "schema": "opentlv-full-integration",
-                        "schema_version": 1,
+                        "schema_version": 2,
                         "status": "passed",
                         "platform": {
                             "system": "Darwin",
@@ -460,7 +460,7 @@ class GenerateSnapshotTest(CandidateTest):
                         },
                         "options": {"transport": "https", "core_smoke": None},
                         "runs": {
-                            "sibling": "passed",
+                            "existing": "passed",
                             "remote": "passed",
                             "core-smoke": "not-requested",
                         },
@@ -472,7 +472,7 @@ class GenerateSnapshotTest(CandidateTest):
                     {
                         "sha256": self.digest(self.linux),
                         "schema": "opentlv-full-integration",
-                        "schema_version": 1,
+                        "schema_version": 2,
                         "status": "passed",
                         "platform": {
                             "system": "Linux",
@@ -481,7 +481,7 @@ class GenerateSnapshotTest(CandidateTest):
                         },
                         "options": {"transport": "https", "core_smoke": "remote"},
                         "runs": {
-                            "sibling": "passed",
+                            "existing": "passed",
                             "remote": "passed",
                             "core-smoke": "passed",
                         },
@@ -552,19 +552,13 @@ class GenerateSnapshotTest(CandidateTest):
         self.assertIn("untracked.txt", problems[0])
 
     def test_tampered_candidate_pins_fail(self) -> None:
-        pins = [
-            {"host": "github.com", "owner": "OpenTLV", "name": ".github"},
-            {"host": "github.com", "owner": "OpenTLV", "name": "opentlv"},
-        ]
-        pins[0]["revision"] = GITHUB
-        pins[1]["revision"] = OTHER
-        write_text(self.host / "integration.toml", manifest_text(pins))
+        set_gitlinks(self.host, {"repos/opentlv": OTHER})
         revision = commit_all(self.host, "Change the Core pin")
         evidence = self.write_evidence("tampered.json", revision)
         problems = self.diagnostics(evidence)
         # The evidence verified the old pin, so it differs in every place
         # that records the Core revision.
-        keys = ("revision", "actual.sibling", "actual.remote", "actual.core-smoke")
+        keys = ("revision", "actual.existing", "actual.remote", "actual.core-smoke")
         self.assertEqual(
             problems,
             [
@@ -573,19 +567,12 @@ class GenerateSnapshotTest(CandidateTest):
             ],
         )
 
-    def test_invalid_manifest_fails(self) -> None:
-        pins = [
-            {"host": "github.com", "owner": "OpenTLV", "name": ".github"},
-            {"host": "github.com", "owner": "OpenTLV", "name": "opentlv"},
-        ]
-        pins[0]["revision"] = GITHUB
-        pins[1]["revision"] = "main"
-        write_text(self.host / "integration.toml", manifest_text(pins))
-        commit_all(self.host, "Pin a branch")
+    def test_invalid_submodules_fail(self) -> None:
+        break_submodules(self.host)
         problems = self.diagnostics(self.linux)
         self.assertTrue(problems)
         self.assertTrue(all(item.startswith("pins: ") for item in problems))
-        self.assertIn("is a branch, tag", problems[0])
+        self.assertIn("ignore", problems[0])
 
     def test_missing_repeated_and_ambiguous_evidence_fail(self) -> None:
         self.assertEqual(
@@ -641,13 +628,13 @@ class GenerateSnapshotTest(CandidateTest):
             "an ignored directory such as build/, or outside the checkout"
         )
         cases = {
-            "tracked manifest": (self.host / "integration.toml", checkout),
+            "tracked file": (self.host / ".gitmodules", checkout),
             "untracked file": (self.host / "README.md", checkout),
             "tracked file in build": (self.host / "build" / "tracked.json", checkout),
             "Git directory": (self.host / ".git" / "snapshot.json", checkout),
             "the checkout": (self.host, checkout),
             "through a parent": (
-                self.host / "build" / ".." / "integration.toml",
+                self.host / "build" / ".." / ".gitmodules",
                 checkout,
             ),
             "evidence": (
@@ -764,8 +751,8 @@ class VerifySnapshotTest(CandidateTest):
                 "is not valid JSON: it repeats the key 'schema'",
             ),
             "other version": (
-                canonical.replace('"schema_version": 1', '"schema_version": 2', 1),
-                "is not an opentlv-workspace-release-snapshot snapshot of version 1",
+                canonical.replace('"schema_version": 2', '"schema_version": 1', 1),
+                "is not an opentlv-workspace-release-snapshot snapshot of version 2",
             ),
             "CRLF": (
                 canonical.replace("\n", "\r\n"),

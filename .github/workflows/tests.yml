@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Marek Cingel
 # SPDX-License-Identifier: MIT
 
-# Cross-platform test matrix. Runs the inventory check and the offline
+# Cross-platform test matrix. Runs the submodule layout check and the offline
 # workspace tests on Windows, Linux, and macOS with every supported CPython
 # release, with no contributor tools. The aggregate job `tests` is the stable
 # check name and fails unless every matrix job succeeded. See docs/ci.md.
@@ -46,8 +46,10 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: ${{ matrix.python }}
-      - name: Check the repository inventory and editor workspace
-        run: python scripts/check_inventory.py
+      - name: Check the submodule layout and editor workspace
+        env:
+          REVISION: ${{ github.sha }}
+        run: python scripts/check_layout.py --revision "$REVISION"
       - name: Run the offline workspace tests and check the skips
         env:
           PYTHON_VERSION: ${{ matrix.python }}

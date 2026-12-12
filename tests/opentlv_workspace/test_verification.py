@@ -12,11 +12,10 @@ from pathlib import Path
 from unittest import mock
 
 from opentlv_workspace import checkouts, verification
-from opentlv_workspace.bootstrap import Target
-from opentlv_workspace.checkouts import CheckoutState, CheckoutStatus
+from opentlv_workspace.checkouts import CheckoutState, CheckoutStatus, Target
 from opentlv_workspace.git import GitError, query_git
-from opentlv_workspace.inventory import Repository
 from opentlv_workspace.selection import remove_tree
+from opentlv_workspace.submodules import Repository
 from opentlv_workspace.verification import (
     READ_ONLY_OPTIONS,
     Check,

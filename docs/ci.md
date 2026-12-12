@@ -18,7 +18,7 @@ the managed repositories and builds Core.
 | Workflow | File | Triggers | Job (check name) | Checks |
 | --- | --- | --- | --- | --- |
 | PR | `.github/workflows/pr.yml` | Pull requests targeting `main` or [`develop`](#temporary-develop-branch), manual dispatch | `quality` | Installs the hash-locked contributor tools, runs `pip check`, and runs every pre-commit hook on all files |
-| Tests | `.github/workflows/tests.yml` | Pull requests targeting `main` or `develop`, pushes to `main` or `develop`, manual dispatch | `tests` | Runs the inventory check and the offline workspace tests on Windows, Linux, and macOS with every supported CPython release, and fails on an unexpected skip |
+| Tests | `.github/workflows/tests.yml` | Pull requests targeting `main` or `develop`, pushes to `main` or `develop`, manual dispatch | `tests` | Runs the layout check and the offline workspace tests on Windows, Linux, and macOS with every supported CPython release, and fails on an unexpected skip |
 | Workflow analyzers | `.github/workflows/workflow-analyzers.yml` | Pull requests targeting `main` or `develop`, pushes to `main` or `develop`, manual dispatch | `workflow-analyzers` | Checks every workflow with actionlint, and every workflow and the Dependabot configuration with zizmor |
 | Full integration | `.github/workflows/full-integration.yml` | Manual dispatch, calls from another workflow of this repository | `full-integration` | Checks out the pinned commits, runs full integration of both checkout scenarios on Linux, Windows, and macOS, with the Core smoke on Linux and Windows and checkout provenance only on macOS, and uploads the reports |
 | Release | `.github/workflows/release.yml` | Manual dispatch on `main` | `candidate`, `release-gate`, `attest`, `publish` | Validates the version and [Full integration evidence](#release-gate) for the reviewed commit, attests both release snapshots and publishes its signed tag and GitHub Release |
@@ -56,7 +56,7 @@ pre-commit run --all-files --show-diff-on-failure
 Every hook is a `language: system` hook that runs a tool from the lock, so
 the job downloads only the locked wheels from PyPI. A hook that modifies a
 file fails the job, and `--show-diff-on-failure` prints the change it
-would make. The hooks include the inventory check. The
+would make. The hooks include the layout check. The
 [test matrix](#test-matrix) runs the workspace tests separately.
 
 ### Test matrix
@@ -78,9 +78,14 @@ Each combination is a job named `test (<runner image>, Python <version>)`.
 It installs no contributor tools and runs:
 
 ```sh
-python scripts/check_inventory.py
+python scripts/check_layout.py --revision <commit>
 python scripts/run_tests.py --python <version>
 ```
+
+The layout check reads `.gitmodules` and the Gitlinks of the checked
+commit, `github.sha`, so it never depends on the index of the runner. The
+job initializes no submodule; the tests create their own fixture
+repositories.
 
 - **Interpreter.** `actions/setup-python` installs the exact feature
   release, and the job fails if the runner image has no such release.
@@ -168,7 +173,7 @@ the pull request.
 
 | Location | Rule | Rationale |
 | --- | --- | --- |
-| The `full-remote` and `full-sibling` jobs of `.github/workflows/release.yml` | `self-repository` | zizmor asks for GitHub's `$/` self-repository syntax instead of `./.github/workflows/full-integration.yml`, but actionlint 1.7.12, the latest release, rejects `$/` in a reusable workflow call. GitHub reads a local reusable workflow from the commit of the calling run, and a job that calls one has no earlier step that could change the file, so the runtime file system risk that the rule addresses does not apply. The remaining difference is that a policy that requires pinned references does not count `./` as pinned. Switch to `$/` once actionlint accepts it. |
+| The `full-remote` and `full-existing` jobs of `.github/workflows/release.yml` | `self-repository` | zizmor asks for GitHub's `$/` self-repository syntax instead of `./.github/workflows/full-integration.yml`, but actionlint 1.7.12, the latest release, rejects `$/` in a reusable workflow call. GitHub reads a local reusable workflow from the commit of the calling run, and a job that calls one has no earlier step that could change the file, so the runtime file system risk that the rule addresses does not apply. The remaining difference is that a policy that requires pinned references does not count `./` as pinned. Switch to `$/` once actionlint accepts it. |
 
 #### Running the analyzers locally
 
@@ -217,10 +222,10 @@ gives the local commands.
 
 | Input | Values | Default | Meaning |
 | --- | --- | --- | --- |
-| `core-smoke` | `remote`, `sibling`, or `none` | `remote` | The [checkout scenario](integration.md#checkout-scenarios) of the [Core smoke](integration.md#core-smoke) on the platforms that run it, or `none` for checkout provenance only. Any other value fails every platform. |
+| `core-smoke` | `remote`, `existing`, or `none` | `remote` | The [checkout scenario](integration.md#checkout-scenarios) of the [Core smoke](integration.md#core-smoke) on the platforms that run it, or `none` for checkout provenance only. Any other value fails every platform. |
 
 The workspace revision is the commit of the chosen ref, and the pins are
-the `integration.toml` of that commit. No input overrides a pin, so the
+the Gitlinks of that commit. No input overrides a pin, so the
 workflow only checks pins that were reviewed and merged, or proposed for
 review in the pull request of the chosen branch.
 
@@ -245,23 +250,25 @@ Each platform is a job named `full integration (<runner image>)`:
   minimum supported CPython:
 
   ```sh
-  python scripts/check_inventory.py
-  python scripts/checkout_pinned_siblings.py
+  python scripts/check_layout.py --revision <workspace revision>
+  git -c protocol.file.allow=never submodule update --init --checkout
   python scripts/run_full_integration.py --core-smoke <scenario>
   ```
 
-- **Sibling checkouts.** [Pinned sibling checkouts](integration.md#pinned-sibling-checkouts)
-  are created next to the workspace checkout, so in CI the sibling scenario
-  verifies fresh checkouts of the pins, not a contributor's checkouts. The
-  remote scenario and a remote smoke fetch the pins again into their own
-  temporary directory.
-- **Evidence after a failure.** Full integration also runs when the sibling
-  checkouts failed, so that its reports record why the sibling scenario
-  fails.
+- **Submodules.** `actions/checkout` initializes no submodule. The job
+  [initializes them](integration.md#initializing-the-submodules) at their
+  Gitlinks, without `--recursive` and without local file transport, so in
+  CI the existing scenario verifies fresh checkouts of the pins, not a
+  contributor's checkouts. The remote scenario and a remote smoke fetch the
+  pins again into their own temporary directory.
+- **Evidence after a failure.** Full integration also runs when the
+  submodules failed to initialize, so that its reports record why the
+  existing scenario fails. It does not run when the layout check fails,
+  because no pin can then be resolved.
 - **Artifacts.** The job uploads `build/integration/full/` of the workspace
   checkout as the artifact `full-integration-<core-smoke>-<runner image>`,
   such as `full-integration-remote-ubuntu-24.04`, whenever full
-  integration ran, also after a failure: `sibling.json`, `remote.json`, the
+  integration ran, also after a failure: `existing.json`, `remote.json`, the
   report and logs of a smoke under `core-smoke/`, and `full-integration.json`
   with the workspace revision, the pins, the platform, the coverage, the
   durations, and every problem. The upload fails the job if there is no
@@ -308,7 +315,7 @@ gh workflow run release.yml --ref main -f candidate-sha="$CANDIDATE_SHA" -f vers
 | Job (check name) | What it does |
 | --- | --- |
 | `candidate` | Fails unless the run is a `workflow_dispatch` on protected `main`, `candidate-sha` is the dispatch commit, and the shared notes CLI accepts the version and changelog from that commit. It outputs the captured commit for later jobs. |
-| `full-remote`, `full-sibling` | Call [Full integration](#full-integration) at the dispatch commit with `core-smoke` set to `remote` and to `sibling`. Each run checks both checkout scenarios on all three platforms, so the six platform jobs and both aggregate jobs, such as `full-remote / full integration (ubuntu-24.04)` and `full-sibling / full-integration`, are reported as checks of the release run. |
+| `full-remote`, `full-existing` | Call [Full integration](#full-integration) at the dispatch commit with `core-smoke` set to `remote` and to `existing`. Each run checks both checkout scenarios on all three platforms, so the six platform jobs and both aggregate jobs, such as `full-remote / full integration (ubuntu-24.04)` and `full-existing / full-integration`, are reported as checks of the release run. |
 | `release-gate` | Runs with `if: always()`, so it fails instead of going missing when a job that it needs failed, was cancelled, or was skipped. It checks the evidence with `scripts/release_gate.py` and uploads the two release snapshots as the artifact `release-snapshots`. |
 | `attest` | Downloads the snapshot artifact by the ID returned by `release-gate`, verifies its ZIP digest, and records GitHub build provenance for both snapshot JSON files. |
 | `publish` | Requires successful `candidate`, `release-gate`, and `attest` jobs on protected `main`. Re-extracts the release notes from the tested commit and invokes the shared publisher in the protected `release` environment. |
@@ -316,7 +323,7 @@ gh workflow run release.yml --ref main -f candidate-sha="$CANDIDATE_SHA" -f vers
 GitHub fixes the commit of a run when it is dispatched, also for its
 re-runs, so the called workflows check out the captured commit even when
 `main` advances during the run. The gate does not rely on that alone. It
-requires `candidate`, `full-remote`, and `full-sibling` to have succeeded
+requires `candidate`, `full-remote`, and `full-existing` to have succeeded
 and the captured commit to be the commit of the run. It then saves the
 GitHub API records of the run, of the latest attempt of each of its jobs,
 and of its artifacts, downloads the `full-integration-*` artifacts of the
@@ -343,7 +350,7 @@ error for each, and writes the snapshots only if it finds none:
    once, unexpired, from this run at the candidate commit. Any other
    artifact whose name starts with `full-integration-` fails the gate.
 4. **Reports.** The download holds exactly those six directories. Each has
-   `full-integration.json`, `sibling.json`, and `remote.json`; the Linux and
+   `full-integration.json`, `existing.json`, and `remote.json`; the Linux and
    Windows directories also have `core-smoke/report.json`, and the macOS
    directories must have no Core smoke evidence. Every report must follow
    its documented format according to the independent oracles
@@ -364,7 +371,7 @@ error for each, and writes the snapshots only if it finds none:
    the candidate, the pins are valid, and every report says passed for
    exactly that commit and those pins. The snapshots are written to
    `build/release/snapshot-remote.json` and
-   `build/release/snapshot-sibling.json` in the candidate checkout. One
+   `build/release/snapshot-existing.json` in the candidate checkout. One
    snapshot per run keeps one report per platform in each, as the snapshot
    requires.
 
@@ -481,7 +488,7 @@ A failing check fails its job, and a failing job fails the workflow run:
   its exit status.
 - No step uses `continue-on-error`, and no command masks an exit status.
 - pre-commit exits with a non-zero status when any hook fails or modifies a
-  file. `scripts/check_inventory.py` exits with a non-zero status when it
+  file. `scripts/check_layout.py` exits with a non-zero status when it
   reports a violation.
   `scripts/run_tests.py` exits with a non-zero status when a test fails or
   errors, a module cannot be imported, no test runs, a skip is unexpected,
@@ -495,13 +502,13 @@ A failing check fails its job, and a failing job fails the workflow run:
   `if: always()`. It succeeds only if the matrix result is `success`, so a
   failed, cancelled, timed-out, or skipped combination fails the `tests`
   check instead of leaving it missing or passing.
-- `scripts/checkout_pinned_siblings.py` exits with a non-zero status when a
-  pinned commit cannot be checked out and verified, and
+- `git submodule update` exits with a non-zero status when a pinned commit
+  cannot be fetched or checked out, and
   `scripts/run_full_integration.py` when a scenario or a requested smoke
   does not pass or its evidence is missing or rejected, as
   [full integration result](integration.md#full-integration-result)
   describes. The Full integration step and the report upload run after a
-  failed sibling checkout only to keep the evidence; the failed step still
+  failed submodule initialization only to keep the evidence; the failed step still
   fails the job. The aggregate `full-integration` job fails like `tests`.
 - The `release-gate` job also runs with `if: always()` and fails unless
   `candidate` and both Full integration runs succeeded.

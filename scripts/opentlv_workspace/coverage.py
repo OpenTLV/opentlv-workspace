@@ -56,8 +56,8 @@ RUNTIME_CONTRACTS: dict[str, RuntimeContract] = {
 def runtime_contract(identity: str) -> RuntimeContract | None:
     """Return the runtime contract of ``identity``, or ``None`` if unknown.
 
-    Identities are compared case-insensitively, as the inventory compares
-    them to find the matching entry.
+    Identities are compared case-insensitively, as repository identities
+    are compared everywhere.
     """
     for known, contract in RUNTIME_CONTRACTS.items():
         if known.casefold() == identity.casefold():

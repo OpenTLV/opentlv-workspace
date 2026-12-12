@@ -3,9 +3,9 @@
 
 """Derive remote URLs for managed repositories and reduce remotes to identities.
 
-The inventory records transport-independent identities. The remote URL for
-each transport, and how a remote URL reduces to an identity, are defined in
-the "Repository identity" section of docs/inventory.md.
+A managed repository has a transport-independent identity. The remote URL
+for each transport, and how a remote URL reduces to an identity, are defined
+in the "Repository identity" section of docs/layout.md.
 
 Remote URLs can carry credentials, so :class:`RemoteError` messages never
 repeat any part of the remote. Use :func:`redact_remote` to show a remote
@@ -18,7 +18,7 @@ import re
 from dataclasses import dataclass
 from enum import StrEnum
 
-from opentlv_workspace.inventory import (
+from opentlv_workspace.submodules import (
     Repository,
     RepositoryIdentity,
     host_problem,
@@ -28,7 +28,7 @@ from opentlv_workspace.inventory import (
 
 
 class Transport(StrEnum):
-    """A Git transport that bootstrap can use to reach a managed repository."""
+    """A Git transport that integration can use to reach a managed repository."""
 
     HTTPS = "https"
     SSH = "ssh"
@@ -159,8 +159,8 @@ def _parse_url(url: re.Match[str]) -> RemoteIdentity:
         if int(port) != DEFAULT_PORTS[transport]:
             raise RemoteError(
                 f"the remote uses a port other than {DEFAULT_PORTS[transport]}, "
-                f"the default {transport.value} port, which the inventory "
-                "cannot identify"
+                f"the default {transport.value} port, so it cannot be reduced "
+                "to a repository identity"
             )
     return _identity(host, url["path"].removeprefix("/"))
 
@@ -191,7 +191,7 @@ def _identity(host: str, path: str) -> RemoteIdentity:
     host = host.lower()
     if not host or host_problem(host) is not None:
         raise RemoteError(
-            "the remote host is not a DNS host name; the inventory requires "
+            "the remote host is not a DNS host name; an identity requires "
             "a host such as 'github.com'"
         )
     segments = path.removesuffix("/").split("/")

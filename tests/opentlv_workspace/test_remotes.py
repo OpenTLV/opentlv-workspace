@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import unittest
 
-from opentlv_workspace.inventory import Repository
 from opentlv_workspace.remotes import (
     DEFAULT_TRANSPORT,
     REDACTED_REMOTE,
@@ -16,6 +15,7 @@ from opentlv_workspace.remotes import (
     redact_remote,
     remote_url,
 )
+from opentlv_workspace.submodules import Repository
 
 REPOSITORY = Repository("github.com", "OpenTLV", "opentlv", "checkout-dir")
 SECRET = "s3cr3t-T0ken"

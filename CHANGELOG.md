@@ -12,13 +12,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- Removed `scripts/bootstrap.py`, `scripts/checkout_pinned_siblings.py`, `scripts/check_inventory.py`, `repositories.toml`, and `integration.toml`, with their modules and documents; use `git submodule update --init` and `scripts/check_layout.py`. 0.2 keeps no compatibility with the 0.1 layout or evidence; see the migration guide. (#113)
+
 ### Changed
 
+- Changed the version of the provenance, Core smoke, aggregated report, and release snapshot formats to 2, which name the existing scenario `existing`; tools reject version 1 evidence. (#114)
+- Renamed the `sibling` checkout scenario to `existing`, which verifies the initialized submodules and never initializes or changes one, including the `core-smoke` input of the Full integration workflow and the `full-existing` release job. (#114)
+- Changed Full integration and the release snapshot to read the pins from `.gitmodules` and the Gitlinks of `HEAD`, and to fail for a staged Gitlink change that `git status` hides. (#114)
+- Changed every managed repository to a Git submodule under `repos/` with `ignore = all`, pinned by its Gitlink, and pointed the VS Code workspace roots at `repos/`. (#112)
 - Sorted all VS Code workspace folders by display name, ignoring case. (#108)
 
 ### Added
 
-- Added Corpus, Probe, and TestLab as managed sibling checkouts and included their pinned revisions in Full integration reports and release snapshots. (#108)
+- Added `scripts/check_layout.py` and the `check-layout` pre-commit hook, which validate `.gitmodules`, the Gitlinks, and the editor workspace from the index or a commit, and a guide to migrating from 0.1. (#113)
+- Added Corpus, Probe, and TestLab as managed repositories and included their pinned revisions in Full integration reports and release snapshots. (#108)
 - Documented how to prepare, publish, verify and retry a Workspace release, rehearse with the published v0.1.0 evidence, and close the milestone. (#100)
 
 ## [0.1.0] - 2026-12-11

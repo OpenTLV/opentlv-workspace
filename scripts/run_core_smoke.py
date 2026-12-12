@@ -9,7 +9,7 @@ and builds, installs, and consumes the Core library from that checkout
 with the commands that the Core README documents, as described in the
 "Core smoke" section of docs/integration.md:
 
-- sibling: the existing Core checkout next to the host checkout, which is
+- existing: the initialized Core submodule checkout under repos/, which is
   only read and never changed.
 - remote: a fresh checkout of the pinned Core commit in a temporary
   directory, which is removed before the script exits.
@@ -63,7 +63,7 @@ def main(argv: list[str] | None = None) -> int:
         "scenario",
         choices=[scenario.value for scenario in Scenario],
         help=(
-            "sibling: use the existing Core checkout next to the host checkout; "
+            "existing: use the initialized Core submodule checkout under repos/; "
             "remote: check out the pinned Core commit into a temporary directory"
         ),
     )

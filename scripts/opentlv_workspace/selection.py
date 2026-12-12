@@ -3,13 +3,16 @@
 
 """Select the checkouts that pinned integration uses.
 
-Pinned integration uses one checkout of each managed repository in the
-inventory, at the revision pinned in the integration manifest, and of no
-other repository. Two scenarios select them. The rules are defined in the
-"Checkout scenarios" section of docs/integration.md.
+Pinned integration uses one checkout of each managed repository, at the
+commit that the Gitlink of the host commit pins, and of no other
+repository. The repositories and pins are read from ``.gitmodules`` and the
+Gitlinks in the tree of the host's ``HEAD`` commit, never from the index,
+the work tree, or local submodule configuration. Two scenarios select the
+checkouts. The rules are defined in the "Checkout scenarios" section of
+docs/integration.md.
 
-- Sibling: the existing checkouts next to the host checkout, where
-  bootstrap places them. They are never fetched, reset, checked out, or
+- Existing: the initialized submodule checkouts under ``repos/`` in the host
+  checkout. They are never initialized, fetched, reset, checked out, or
   cleaned.
 - Remote: a fresh checkout of each pinned commit in a new temporary
   directory, which :func:`remote_checkouts` removes when the caller is
@@ -37,8 +40,13 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
-from opentlv_workspace.bootstrap import GIT_SOURCE, Target
-from opentlv_workspace.checkouts import ORIGIN, CheckoutState
+from opentlv_workspace.checkouts import (
+    GIT_SOURCE,
+    HOST_SOURCE,
+    ORIGIN,
+    CheckoutState,
+    Target,
+)
 from opentlv_workspace.diagnostics import Diagnostic
 from opentlv_workspace.git import (
     QUERY_TIMEOUT_SECONDS,
@@ -47,10 +55,15 @@ from opentlv_workspace.git import (
     discover_git,
     run_bounded,
 )
-from opentlv_workspace.inventory import INVENTORY_FILE, Repository, read_inventory
-from opentlv_workspace.manifest import MANIFEST_FILE, Pin, read_manifest
 from opentlv_workspace.remotes import DEFAULT_TRANSPORT, Transport, remote_url
-from opentlv_workspace.verification import Verification, verify
+from opentlv_workspace.submodules import (
+    REPOS_DIRECTORY,
+    Repository,
+    Submodule,
+    SubmoduleResult,
+    read_submodules,
+)
+from opentlv_workspace.verification import Verification, read_head, verify
 
 # Time limits of the remote scenario. Setting up an empty repository is
 # local and fast; fetching downloads one commit and its tree; checking out
@@ -79,7 +92,7 @@ _ISOLATION_CONFIG = (
 class Scenario(StrEnum):
     """Where pinned integration takes its checkouts from."""
 
-    SIBLING = "sibling"
+    EXISTING = "existing"
     REMOTE = "remote"
 
 
@@ -96,7 +109,7 @@ class Component:
 class IntegrationPlan:
     """The resolved inputs of pinned integration.
 
-    ``components`` holds one entry per inventory entry, in inventory order,
+    ``components`` holds one entry per submodule, in ``.gitmodules`` order,
     with the remote URL of the chosen transport.
     """
 
@@ -131,11 +144,11 @@ class SelectedCheckout:
 
 @dataclass(frozen=True)
 class Selection:
-    """The checkouts of one scenario, one per component, in inventory order.
+    """The checkouts of one scenario, one per component, in ``.gitmodules`` order.
 
     ``directory`` holds every checkout, each in the subdirectory named by
-    its inventory ``directory``: the parent of the host checkout for the
-    sibling scenario, or the temporary directory for the remote scenario.
+    its repository ``directory``: ``repos/`` in the host checkout for the
+    existing scenario, or the temporary directory for the remote scenario.
     """
 
     scenario: Scenario
@@ -144,7 +157,7 @@ class Selection:
 
     @property
     def diagnostics(self) -> tuple[Diagnostic, ...]:
-        """The problems of the unusable checkouts, in inventory order."""
+        """The problems of the unusable checkouts, in ``.gitmodules`` order."""
         return tuple(
             checkout.diagnostic
             for checkout in self.checkouts
@@ -169,75 +182,72 @@ def plan_integration(
 ) -> IntegrationPlan:
     """Resolve the pinned integration plan for the host checkout ``root``.
 
-    The inventory and the manifest are read from ``root`` and must both be
-    valid. ``git`` and ``search_path`` are passed to
+    The submodules are read from the tree of the commit at ``HEAD`` of
+    ``root`` and must be valid. ``git`` and ``search_path`` are passed to
     :func:`opentlv_workspace.git.discover_git`. Building a plan creates,
     modifies, and removes nothing. Every check runs, and all problems are
     raised together in an :class:`IntegrationError`.
     """
     host = root.resolve()
-    inventory = read_inventory(
-        host / INVENTORY_FILE, source=INVENTORY_FILE, host_directory=host.name
-    )
-    diagnostics = list(inventory.diagnostics)
-    manifest = read_manifest(
-        host / MANIFEST_FILE,
-        inventory.repositories if inventory.valid else None,
-        source=MANIFEST_FILE,
-    )
-    diagnostics.extend(manifest.diagnostics)
-
-    found: Git | None = None
     try:
         found = discover_git(git, search_path=search_path)
     except GitError as error:
-        diagnostics.append(Diagnostic(GIT_SOURCE, None, str(error)))
+        raise IntegrationError([Diagnostic(GIT_SOURCE, None, str(error))]) from None
+    submodules = read_host_submodules(host, found.executable)
+    if isinstance(submodules, Diagnostic):
+        raise IntegrationError([submodules])
+    if not submodules.valid:
+        raise IntegrationError(submodules.diagnostics)
+    return IntegrationPlan(host, found, components(submodules.submodules, transport))
 
-    if diagnostics or found is None:
-        raise IntegrationError(diagnostics)
-    components = pair_pins(inventory.repositories, manifest.pins, transport)
-    return IntegrationPlan(host, found, components)
 
+def read_host_submodules(host: Path, git: Path) -> SubmoduleResult | Diagnostic:
+    """Read the submodules from the tree of the commit at ``HEAD`` of ``host``.
 
-def pair_pins(
-    inventory: Sequence[Repository], pins: Sequence[Pin], transport: Transport
-) -> tuple[Component, ...]:
-    """Pair each inventory entry with its pin, in inventory order.
-
-    ``pins`` must come from a manifest that is valid for ``inventory``, so
-    each entry has exactly one pin at the same position. Anything else is a
-    programming error and raises :class:`ValueError`.
+    Returns a diagnostic instead if ``HEAD`` names no commit or Git fails.
     """
-    if len(pins) != len(inventory) or any(
-        pin.identity != repository.identity
-        for repository, pin in zip(inventory, pins, strict=False)
-    ):
-        raise ValueError(
-            "the pins do not match the inventory; validate the manifest first"
+    try:
+        revision, problem = read_head(
+            host, git, "commit the workspace before integration"
         )
+    except GitError as error:
+        return Diagnostic(HOST_SOURCE, str(host), f"cannot be read: {error}")
+    if revision is None:
+        return Diagnostic(HOST_SOURCE, str(host), problem or "has no commit")
+    return read_submodules(host, git, revision=revision)
+
+
+def components(
+    submodules: Sequence[Submodule], transport: Transport
+) -> tuple[Component, ...]:
+    """Return the component of each submodule, with its ``transport`` URL."""
     return tuple(
-        Component(repository, pin.revision, remote_url(repository, transport))
-        for repository, pin in zip(inventory, pins, strict=True)
+        Component(
+            submodule.repository,
+            submodule.revision,
+            remote_url(submodule.repository, transport),
+        )
+        for submodule in submodules
     )
 
 
-def select_siblings(plan: IntegrationPlan) -> Selection:
-    """Select the existing checkouts next to the host checkout.
+def select_existing(plan: IntegrationPlan) -> Selection:
+    """Select the initialized submodule checkouts under ``repos/``.
 
     Each path is verified with
-    :func:`opentlv_workspace.verification.verify`: it must be an
-    existing checkout of the repository, as bootstrap defines it, with
-    ``HEAD`` at the pinned commit and no uncommitted changes or untracked
-    files. Verification is read-only, so the checkouts keep their branch,
+    :func:`opentlv_workspace.verification.verify`: it must be a checkout of
+    the repository with ``HEAD`` at the pinned commit and no uncommitted
+    changes or untracked files, whatever ``ignore`` setting applies in the
+    host. Verification is read-only, so the checkouts keep their branch,
     index, work tree, and uncommitted changes, also when they fail it. A
-    missing checkout is reported, never cloned.
+    missing or uninitialized submodule is reported, never initialized.
     """
-    parent = plan.host.parent
+    directory = plan.host / REPOS_DIRECTORY
     return Selection(
-        Scenario.SIBLING,
-        parent,
+        Scenario.EXISTING,
+        directory,
         tuple(
-            _select_sibling(component, parent, plan.git)
+            _select_existing(component, directory, plan.git)
             for component in plan.components
         ),
     )
@@ -251,7 +261,7 @@ def remote_checkouts(
 
     The directory is created in ``base``, or in the system temporary
     directory by default, and holds nothing else. Each component is
-    checked out at ``<directory>/<inventory directory>``, detached at its
+    checked out at ``<directory>/<repository directory>``, detached at its
     pinned commit, with ``origin`` set to its remote URL; a failure does not
     stop the components that follow it. The directory and everything in it
     are removed when the ``with`` block ends, also on failure, so the
@@ -304,7 +314,7 @@ def checkout_pinned(component: Component, path: Path, git: Git) -> SelectedCheck
     reported and no Git command runs, so an existing checkout is never
     changed. Only the pinned commit is fetched, without tags, and checked
     out detached, so no branch or other revision is involved. The result is
-    then verified with the same contract as a sibling checkout. Whatever is left
+    then verified with the same contract as an existing checkout. Whatever is left
     at ``path`` after a failure is removed with the temporary directory, not
     here.
     """
@@ -417,8 +427,10 @@ _FETCH_HINT = (
 )
 
 
-def _select_sibling(component: Component, parent: Path, git: Git) -> SelectedCheckout:
-    path = parent / component.repository.directory
+def _select_existing(
+    component: Component, directory: Path, git: Git
+) -> SelectedCheckout:
+    path = directory / component.repository.directory
     verified = verify(
         Target(component.repository, path, component.url),
         component.revision,
@@ -427,15 +439,26 @@ def _select_sibling(component: Component, parent: Path, git: Git) -> SelectedChe
     status = verified.status
     if status.state is CheckoutState.EXISTING:
         return SelectedCheckout(component, path, verification=verified)
-    if status.state is CheckoutState.MISSING:
+    if status.state is CheckoutState.MISSING or _is_empty_directory(path):
+        repository_path = component.repository.path
         problem = (
-            "is missing; the sibling scenario uses existing checkouts only and "
-            "never clones one. Create it with scripts/bootstrap.py, or use the "
-            "remote scenario"
+            "is not initialized; the existing scenario uses initialized "
+            "submodules only and never initializes or changes one. Initialize "
+            f"it with 'git submodule update --init -- {repository_path}', or "
+            "use the remote scenario"
         )
     else:
         problem = status.problem or "cannot be used"
     return SelectedCheckout(component, path, problem, verified)
+
+
+def _is_empty_directory(path: Path) -> bool:
+    """Return whether ``path`` is a real, empty directory, as Git leaves an
+    uninitialized submodule."""
+    try:
+        return path.is_dir() and not path.is_symlink() and not any(path.iterdir())
+    except OSError:
+        return False
 
 
 def path_exists(path: Path) -> bool:
