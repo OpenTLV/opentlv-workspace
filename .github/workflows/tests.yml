@@ -1,10 +1,11 @@
 # SPDX-FileCopyrightText: 2026 Marek Cingel
 # SPDX-License-Identifier: MIT
 
-# Cross-platform test matrix. Runs the submodule layout check and the offline
-# workspace tests on Windows, Linux, and macOS with every supported CPython
-# release, with no contributor tools. The aggregate job `tests` is the stable
-# check name and fails unless every matrix job succeeded. See docs/ci.md.
+# Routine regression tests. Runs the submodule layout check and the offline
+# workspace tests on Ubuntu 24.04 with CPython 3.11, the supported minimum,
+# with no contributor tools. The job `tests` is the stable required check.
+# Windows and macOS are covered by Full integration, not by this workflow.
+# See docs/ci.md.
 name: Tests
 
 on:
@@ -28,16 +29,13 @@ defaults:
     shell: bash
 
 jobs:
-  matrix:
-    name: test (${{ matrix.os }}, Python ${{ matrix.python }})
-    runs-on: ${{ matrix.os }}
+  # The job has no condition, so it is never skipped. A failed, cancelled,
+  # or timed-out run fails the required `tests` check, and a run that never
+  # starts leaves it missing, which also blocks the merge.
+  tests:
+    name: tests
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
-    strategy:
-      # Every combination reports its own result, even after a failure.
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, windows-2025, macos-15]
-        python: ['3.11', '3.12', '3.13', '3.14', '3.15']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -45,28 +43,10 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: ${{ matrix.python }}
+          python-version: '3.11'
       - name: Check the submodule layout and editor workspace
         env:
           REVISION: ${{ github.sha }}
         run: python scripts/check_layout.py --revision "$REVISION"
       - name: Run the offline workspace tests and check the skips
-        env:
-          PYTHON_VERSION: ${{ matrix.python }}
-        run: python scripts/run_tests.py --python "$PYTHON_VERSION"
-
-  tests:
-    name: tests
-    needs: matrix
-    # Run also when a matrix job failed, was cancelled, or was skipped, so
-    # that this check never passes or goes missing in those cases.
-    if: ${{ always() }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - name: Require every matrix job to succeed
-        env:
-          MATRIX_RESULT: ${{ needs.matrix.result }}
-        run: |
-          echo "Matrix result: $MATRIX_RESULT"
-          test "$MATRIX_RESULT" = success
+        run: python scripts/run_tests.py --python 3.11

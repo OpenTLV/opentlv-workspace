@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Changed the `Tests` workflow to run the layout check and the workspace tests in a single `tests` job on Ubuntu 24.04 with CPython 3.11, instead of 15 jobs on Windows, Linux, and macOS with CPython 3.11 to 3.15. The required `tests` check keeps its name. Full integration still runs on Linux, Windows, and macOS; the Windows and macOS tests of the suite and CPython 3.12 and newer are now tested only in local runs, and the documentation distinguishes supported from tested Python releases. (#124)
+- Consolidated the workspace tests from 516 to 509 by removing cases that only showed native Git behavior, such as a submodule URL override, a linked work tree, and branch switching, and by merging cases that shared a fixture; every Workspace safety and evidence check keeps its coverage. (#124)
 - Consolidated the workspace tests from 541 to 516 by removing cases that repeated a failure already tested at a lower level or only showed Git's own behavior, and documented which Git behavior the suite tests; the safety and evidence checks keep their coverage. (#116)
 - Documented that GitHub-generated source archives of a release contain only the host repository and no submodule content; clone the tag and run `git submodule update --init` to get the pinned repositories. (#116)
 - Documented how to move initialized submodules to new pins after a pull without detaching a development branch, that only a fresh clone runs `git submodule update` without paths, how to clone a later submodule over SSH or restore SSH URLs without moving the others, and that no Workspace tool updates a submodule. (#116)

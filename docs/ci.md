@@ -18,15 +18,18 @@ the managed repositories and builds Core.
 | Workflow | File | Triggers | Job (check name) | Checks |
 | --- | --- | --- | --- | --- |
 | PR | `.github/workflows/pr.yml` | Pull requests targeting `main` or [`develop`](#temporary-develop-branch), manual dispatch | `quality` | Installs the hash-locked contributor tools, runs `pip check`, and runs every pre-commit hook on all files |
-| Tests | `.github/workflows/tests.yml` | Pull requests targeting `main` or `develop`, pushes to `main` or `develop`, manual dispatch | `tests` | Runs the layout check and the offline workspace tests on Windows, Linux, and macOS with every supported CPython release, and fails on an unexpected skip |
+| Tests | `.github/workflows/tests.yml` | Pull requests targeting `main` or `develop`, pushes to `main` or `develop`, manual dispatch | `tests` | Runs the layout check and the offline workspace tests on Ubuntu 24.04 with CPython 3.11, and fails on an unexpected skip |
 | Workflow analyzers | `.github/workflows/workflow-analyzers.yml` | Pull requests targeting `main` or `develop`, pushes to `main` or `develop`, manual dispatch | `workflow-analyzers` | Checks every workflow with actionlint, and every workflow and the Dependabot configuration with zizmor |
 | Full integration | `.github/workflows/full-integration.yml` | Manual dispatch, calls from another workflow of this repository | `full-integration` | Checks out the pinned commits, runs full integration of both checkout scenarios on Linux, Windows, and macOS, with the Core smoke on Linux and Windows and checkout provenance only on macOS, and uploads the reports |
 | Release | `.github/workflows/release.yml` | Manual dispatch on `main` | `candidate`, `release-gate`, `attest`, `publish` | Validates the version and [Full integration evidence](#release-gate) for the reviewed commit, attests both release snapshots and publishes its signed tag and GitHub Release |
 
-The `quality` and `workflow-analyzers` jobs run on GitHub-hosted
+The `quality`, `tests`, and `workflow-analyzers` jobs run on GitHub-hosted
 Ubuntu 24.04 x86-64 runners with CPython 3.11, the [supported minimum](layout.md#python-support).
-The `Tests` matrix is described in [test matrix](#test-matrix), and the
-platforms of full integration in [full integration](#full-integration).
+The `tests` job is described in [regression tests](#regression-tests), and
+the platforms of full integration in [full integration](#full-integration).
+Routine pull request and push checks therefore run on Linux only. Full
+integration is the deliberate cross-platform check on Linux, Windows, and
+macOS; it does not run the workspace tests on those platforms.
 
 ### Temporary develop branch
 
@@ -59,29 +62,32 @@ Every hook is a `language: system` hook that runs a tool from the lock, so
 the job downloads only the locked wheels from PyPI. A hook that modifies a
 file fails the job, and `--show-diff-on-failure` prints the change it
 would make. The hooks include the layout check. The
-[test matrix](#test-matrix) runs the workspace tests separately.
+[`tests` job](#regression-tests) runs the workspace tests separately.
 
-### Test matrix
+### Regression tests
 
-The `Tests` workflow runs the workspace's own checks with every
-[supported CPython release](layout.md#python-support) on each hosted
-operating system, 15 combinations in total. It checks the pull request merge
-commit and runs again on each push to `main` or `develop` to check the
-resulting commit.
+The `Tests` workflow runs the workspace's own checks in a single job,
+`tests`, on one platform and with one Python release. It checks the pull
+request merge commit and runs again on each push to `main` or `develop` to
+check the resulting commit.
 To check a ref on demand, use **Run workflow** in **Actions → Tests**.
 
 | Runner image | Architecture | CPython |
 | --- | --- | --- |
-| `windows-2025` | x86-64 | 3.11, 3.12, 3.13, 3.14, 3.15 |
-| `ubuntu-24.04` | x86-64 | 3.11, 3.12, 3.13, 3.14, 3.15 |
-| `macos-15` | arm64 | 3.11, 3.12, 3.13, 3.14, 3.15 |
+| `ubuntu-24.04` | x86-64 | 3.11 |
 
-Each combination is a job named `test (<runner image>, Python <version>)`.
-It installs no contributor tools and runs:
+CPython 3.11 is the [supported minimum](layout.md#python-support), so the
+job also shows that the scripts use no language feature or standard library
+module of a newer release. Newer CPython releases and the Windows and macOS
+code paths are not tested in CI; see
+[tested platforms and Python releases](testing.md#tested-platforms-and-python-releases)
+for what this leaves to local runs.
+
+The job installs no contributor tools and runs:
 
 ```sh
 python scripts/check_layout.py --revision <commit>
-python scripts/run_tests.py --python <version>
+python scripts/run_tests.py --python 3.11
 ```
 
 The layout check reads `.gitmodules` and the Gitlinks of the checked
@@ -89,42 +95,49 @@ commit, `github.sha`, so it never depends on the index of the runner. The
 job initializes no submodule; the tests create their own fixture
 repositories.
 
-- **Interpreter.** `actions/setup-python` installs the exact feature
-  release, and the job fails if the runner image has no such release.
-  `--python` then fails unless the interpreter is a final CPython release
-  of that version, so a fallback to another Python cannot pass.
+- **Interpreter.** `actions/setup-python` installs CPython 3.11, and the
+  job fails if the runner image has no such release. `--python 3.11` then
+  fails unless the interpreter is a final CPython 3.11 release, so a
+  fallback to another Python cannot pass.
 - **Recorded versions.** `scripts/run_tests.py` prints the platform, the
   Python and Git versions, and whether symbolic links can be created
   before it runs the suite with `-v` detail.
 - **Git.** The runner fails if Git is missing instead of skipping the tests
   that need it. Every hosted image includes Git.
 - **Skips.** The runner fails if a test is skipped for a reason that
-  [expected skips](testing.md#expected-skips) does not list for the
-  platform. The symbolic link tests may be skipped on Windows only when the
-  account cannot create symbolic links, which the runner checks first.
-- **No redundant hooks.** The matrix does not run pre-commit. Linting,
-  formatting, and licensing checks do not depend on the platform and run
-  once in the `quality` job.
-- **All results.** `fail-fast` is off, so one failing combination does not
-  cancel the others, and every combination reports its own result.
+  [expected skips](testing.md#expected-skips) does not list for Linux, so
+  only the two Windows-only tests may be skipped.
+- **No redundant hooks.** The job does not run pre-commit. Linting,
+  formatting, and licensing checks run in the `quality` job.
+- **Fail closed.** The job is itself the required `tests` check and has no
+  condition, so it is never skipped. A failed, cancelled, or timed-out run
+  fails the check, and a run that never starts leaves it missing, which
+  also blocks a merge.
+
+Until 0.2.0, the workflow ran the same commands in 15 jobs, on
+`windows-2025`, `ubuntu-24.04`, and `macos-15` with CPython 3.11 to 3.15,
+behind an aggregate `tests` job. The workspace scripts only read Git
+checkouts and write reports with the standard library, and native Git now
+initializes and updates the submodules, so a regression matrix of that
+size cost more hosted runner time than it protected; see
+[#124](https://github.com/OpenTLV/opentlv-workspace/issues/124).
 
 #### Runner capacity
 
-GitHub has limited capacity for hosted macOS arm64 runners. A job that no
-runner acquires is cancelled when its 15-minute time limit ends, with the
-annotation *The job was not acquired by Runner of type hosted even after
-multiple attempts*. The cancelled job has no steps and no log, and the
-aggregate `tests` check fails, because it requires every combination to
-succeed. This happened to several `macos-15` jobs on 2026-12-03, while the
-same jobs passed in about one minute when a runner acquired them.
+GitHub has limited capacity for hosted macOS arm64 runners, which only the
+[Full integration](#full-integration) workflow uses. A job that no runner
+acquires is cancelled when its time limit ends, with the annotation *The
+job was not acquired by Runner of type hosted even after multiple
+attempts*. The cancelled job has no steps and no log, and the aggregate
+check of the workflow fails, because it requires every platform to
+succeed. This happened to several `macos-15` jobs of the former test matrix
+on 2026-12-03, while the same jobs passed in about one minute when a runner
+acquired them.
 
 A cancelled job without steps is not a test result. Re-run the failed jobs
-of the run, and record the run in the
-[hosted matrix](testing.md#hosted-matrix) record only once every
-combination has passed. Never make the `tests` check ignore a cancelled
-combination, because a cancellation can also hide a hanging test. A job
-that has steps and was cancelled by its time limit is a test failure and
-must be investigated.
+of the run. Never make an aggregate check ignore a cancelled job, because a
+cancellation can also hide a hanging step. A job that has steps and was
+cancelled by its time limit is a failure and must be investigated.
 
 ### Workflow analyzers
 
@@ -244,9 +257,13 @@ Each platform is a job named `full integration (<runner image>)`:
   Core's CI does not build on macOS, so the macOS job gives checkout
   provenance only, and its aggregated report records the smoke as
   `not-requested`. The Windows job therefore uses `windows-2022`, the image
-  of Core's MSVC jobs, not the `windows-2025` image of the
-  [test matrix](#test-matrix). The smoke report records the CMake and
-  compilers that actually ran.
+  of Core's MSVC jobs. The smoke report records the CMake and compilers
+  that actually ran.
+- **Scope.** Full integration is the only CI run on Windows and macOS. It
+  checks that the workspace scripts verify and report the real pins on
+  each platform, and on Linux and Windows that Core builds. It does not run
+  the workspace tests there, so it is no substitute for the platform-specific
+  tests that [regression tests](#regression-tests) leave to local runs.
 - **Steps.** Each job checks out the workspace revision into
   `opentlv-workspace/` in the runner's work directory and runs, with the
   minimum supported CPython:
@@ -467,10 +484,10 @@ The job names `quality`, `tests`, `workflow-analyzers`,
 GitHub reports. Keep them stable: renaming a job changes the check name and
 breaks any ruleset that requires it. `scripts/release_gate.py` also expects
 the names of the Release and Full integration jobs, and a test checks them
-against both workflow files. The matrix job names change with the
-matrix, so a ruleset requires the aggregate `tests` check, never a single
-combination. CodeQL reports its own checks outside these workflows; see
-[CodeQL code scanning](governance.md#codeql-code-scanning).
+against both workflow files. The regression tests run in the single
+`tests` job, so the required check is the job itself and no job name
+depends on a matrix. CodeQL reports its own checks outside these
+workflows; see [CodeQL code scanning](governance.md#codeql-code-scanning).
 
 The `main` ruleset requires `quality`, `tests`, and `workflow-analyzers`
 from the GitHub Actions app, a branch that is up to date with `main`, and
@@ -500,10 +517,10 @@ A failing check fails its job, and a failing job fails the workflow run:
   non-zero status when it reports an error or cannot parse a workflow, and
   zizmor when it reports a finding or, with `--strict-collection`, cannot
   collect a workflow.
-- The aggregate `tests` job depends on every matrix job and runs with
-  `if: always()`. It succeeds only if the matrix result is `success`, so a
-  failed, cancelled, timed-out, or skipped combination fails the `tests`
-  check instead of leaving it missing or passing.
+- The `tests` job runs the regression tests itself and has no condition,
+  so it is never skipped. A failed, cancelled, or timed-out run fails the
+  `tests` check, and a run that never starts leaves the required check
+  missing, which blocks a merge.
 - `git submodule update` exits with a non-zero status when a pinned commit
   cannot be fetched or checked out, and
   `scripts/run_full_integration.py` when a scenario or a requested smoke
@@ -511,7 +528,9 @@ A failing check fails its job, and a failing job fails the workflow run:
   [full integration result](integration.md#full-integration-result)
   describes. The Full integration step and the report upload run after a
   failed submodule initialization only to keep the evidence; the failed step still
-  fails the job. The aggregate `full-integration` job fails like `tests`.
+  fails the job. The aggregate `full-integration` job depends on every
+  platform and runs with `if: always()`, so a failed, cancelled, or skipped
+  platform fails it instead of leaving it missing or passing.
 - The `release-gate` job also runs with `if: always()` and fails unless
   `candidate` and both Full integration runs succeeded.
   `scripts/release_gate.py` exits with a non-zero status when any check of
@@ -528,7 +547,7 @@ A failing check fails its job, and a failing job fails the workflow run:
 | Action pins | Every action pinned to a full commit SHA, with the release tag in a comment; see [action pins](#action-pins) |
 | Untrusted input | Matrix values and the `core-smoke`, `candidate-sha`, and `version` inputs reach `run` scripts through environment variables and are validated before use |
 | Triggers | `pull_request` runs contributor code without secrets or write access; `pull_request_target` and `workflow_run` are not used. Full integration runs only on `workflow_dispatch` and `workflow_call`, and Release only on `workflow_dispatch` on `main` |
-| Timeouts | Ten minutes per `quality` and `workflow-analyzers` job, 15 minutes per matrix combination, five minutes for the aggregate `tests` and `full-integration` jobs and for `candidate` and `attest`, 60 minutes per Full integration platform, and ten minutes each for `release-gate` and `publish` |
+| Timeouts | Ten minutes per `quality` and `workflow-analyzers` job, 15 minutes for `tests`, five minutes for the aggregate `full-integration` job and for `candidate` and `attest`, 60 minutes per Full integration platform, and ten minutes each for `release-gate` and `publish` |
 | Concurrency | A new push to a pull request cancels the older PR, Tests, and Workflow analyzers runs. Pushes to `main` or `develop`, Full integration, and release validation each keep their own runs. Release publication shares a single group across versions |
 | Runners and caches | GitHub-hosted ephemeral runners with no dependency cache. The gate downloads the Full integration report artifacts of its own run and `attest` downloads the snapshots uploaded by that gate |
 | Managed repositories | Full integration verifies [checkout provenance](integration.md#coverage) for every pinned revision over HTTPS without credentials. Only the Core smoke builds and runs code. The Release workflow separately pins the shared tools it runs |
@@ -572,11 +591,15 @@ run is not a CI result. Report it as local validation in the pull request.
 
 ## Limits
 
-- The matrix covers one runner image per operating system: Windows Server
-  2025 and Ubuntu 24.04 on x86-64, and macOS 15 on arm64. Other
-  architectures and operating system versions are not run in CI.
-- A `macos-15` job can be cancelled before it starts when no hosted runner
-  is available. See [runner capacity](#runner-capacity).
+- The regression tests run only on Ubuntu 24.04 x86-64 with CPython 3.11.
+  Windows and macOS behavior, such as `PATH` quoting, execute permissions,
+  junctions, symbolic link privileges, and case-insensitive file systems,
+  and CPython 3.12 and newer are tested only in local runs; see
+  [tested platforms and Python releases](testing.md#tested-platforms-and-python-releases).
+  A regression on those platforms or releases can merge unnoticed until a
+  local run or Full integration finds it.
+- A `macos-15` Full integration job can be cancelled before it starts when
+  no hosted runner is available. See [runner capacity](#runner-capacity).
 - actionlint runs without ShellCheck and Pyflakes, so `run` scripts are
   not checked for shell or Python errors.
 - CodeQL runs through GitHub's default setup, not a workflow in this

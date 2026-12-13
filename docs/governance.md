@@ -82,8 +82,6 @@ protection, instead of a required status check.
 
 These checks are not required:
 
-- The `test (<runner image>, Python <version>)` matrix checks change with
-  the matrix. The aggregate `tests` check covers them.
 - The `full-integration` check comes from the on-demand Full integration
   workflow.
 - `Analyze (actions)` and `Analyze (python)` are the CodeQL analysis jobs.

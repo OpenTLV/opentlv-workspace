@@ -99,8 +99,8 @@ python scripts/run_tests.py
 ```
 
 See [running the suite](testing.md#running-the-suite). On a pull request,
-the required `Tests` workflow runs the suite on every supported platform
-and Python version; see [continuous integration](ci.md#test-matrix).
+the required `Tests` workflow runs the suite on Linux with CPython 3.11;
+see [continuous integration](ci.md#regression-tests).
 
 ### Configuration choices
 
@@ -141,8 +141,8 @@ The commands need network access only to download the locked wheels from
 PyPI. The hooks run offline. The `PR` workflow runs these commands; see
 [continuous integration](ci.md).
 
-The [test matrix](ci.md#test-matrix) runs the layout check and the
-workspace tests with the selected interpreter. These checks need no
+The [`tests` job](ci.md#regression-tests) runs the layout check and the
+workspace tests with CPython 3.11. These checks need no
 contributor tools, so they also run outside the virtual environment:
 
 ```sh
