@@ -42,8 +42,8 @@ To run part of the suite while working on a change, name a module or class,
 or select tests by a substring of their names with `-k`:
 
 ```sh
-python -m unittest tests.opentlv_workspace.test_clones -v
-python -m unittest tests.opentlv_workspace.test_clones.CloneTest -v
+python -m unittest tests.opentlv_workspace.test_submodules -v
+python -m unittest tests.opentlv_workspace.test_submodules.ReadSubmodulesTest -v
 python -m unittest discover --start-directory tests --top-level-directory . -k redact
 ```
 
@@ -85,7 +85,7 @@ Test modules follow these rules:
   and `subprocess`. Adding a test framework or plugin changes the
   [contributor tooling](tooling.md) and needs its own issue.
 - Name test classes after the behavior or function they cover, such as
-  `CloneTest` or `RedactRemoteTest`, and give each test method a name that
+  `ReadSubmodulesTest` or `RedactRemoteTest`, and give each test method a name that
   states the expected outcome.
 - A test that depends on a platform or on Git skips itself with
   `unittest.skipIf`, `unittest.skipUnless`, or `self.skipTest` and a reason
@@ -179,6 +179,31 @@ The suite has no line coverage threshold. Instead, every change to
 Reviewers check these expectations instead of a coverage report. A change
 that leaves a gap records it, and the follow-up issue, in the pull request.
 
+### What the suite does not test
+
+The workspace relies on native Git for its submodules: Git clones,
+initializes, updates, and stages them, and the workspace only reads them.
+The suite therefore tests what the workspace adds, not Git itself:
+
+- Test a Git behavior only where the workspace depends on it and could get
+  it wrong, such as reading the pins from the index or from a commit,
+  Gitlink-only changes that `git status` hides under `ignore = all`,
+  changes hidden by `assume-unchanged`, `skip-worktree`, configuration, or
+  replace objects, `origin` rewritten by `insteadOf`, and checkouts that
+  must not be changed. Use a small number of representative fixtures.
+- Do not add tests that only show what a Git command does, such as how
+  `git submodule update` or `git status` behave in general.
+- Test a failure once at the lowest level that decides it, usually a
+  module test, and once at each boundary that adds its own behavior, such
+  as an exit status, a printed diagnostic, or a report. Do not repeat the
+  same failure through every script that passes it on. For example,
+  `test_verification.py` covers each way a checkout can fail
+  verification, and the script tests run one or two of them to check how
+  they are reported.
+- Keep every test of evidence and release integrity: the report formats,
+  rejected, stale, or contradictory evidence, exact-candidate checks, and
+  the release gate.
+
 ## Integration test ownership
 
 Pinned integration was implemented in [#9], *Implement pinned repository
@@ -195,12 +220,12 @@ would:
 | Area | Required coverage | Tests |
 | --- | --- | --- |
 | Submodule layout and pins | A valid `.gitmodules` with its Gitlinks is accepted from the index and from a commit. An unknown section or key, a missing, repeated, or wrong `ignore`, a path outside `repos/` or not equal to the name, a non-canonical URL, the host repository, a duplicate, an unsorted entry, a missing or extra Gitlink, a merge conflict, and an invalid revision are rejected with a diagnostic. A local `ignore` setting and the work tree change nothing. | `test_submodules.py` and `test_consistency.py`. `test_check_layout.py` runs the script on the index and on a commit, and `test_check_integration.py` with an invalid `.gitmodules`. |
-| Checkout selection | The existing scenario and the isolated remote checkout scenario each resolve exactly the managed repositories that `HEAD` pins, never the index. The existing scenario reports an uninitialized or deinitialized submodule and never initializes one. | `test_selection.py`. `test_check_integration.py` checks that both scenarios report the same evidence for the same pins. |
+| Checkout selection | The existing scenario and the isolated remote checkout scenario each resolve exactly the managed repositories that `HEAD` pins, never the index. The existing scenario reports an uninitialized or deinitialized submodule and never initializes one. | `test_selection.py`. `test_check_integration.py` checks that both scenarios report the same evidence for the same pins, and `test_workspace_end_to_end.py` that full integration names every uninitialized submodule and initializes none. |
 | Verification | A checkout with the wrong `origin`, uncommitted changes, or a revision other than the pinned one fails, and the failure names the repository and the reason. | `test_verification.py`, also for hidden changes and failing Git commands, and `test_check_integration.py`. |
 | Non-destructive behavior | A snapshot before and after shows that no submodule checkout or remote was changed, including on failure, and that no hook or file system monitor from the configuration ran. | `test_selection.py`, `test_verification.py`, `test_provenance.py`, and `test_check_integration.py`. |
 | Cleanup | The remote scenario removes its temporary directory after success and failure, including read-only files and links, and names the directory if it cannot be removed. | `test_selection.py`. `test_check_integration.py` points the system temporary directory of the script into the test directory and checks that it is empty after every run. |
 | Reports | A report records the workspace revision as execution identity and the actual revision of each repository, follows the [report format](integration.md#report-format) for both scenarios and for failed runs, is deterministic, and contains no absolute path or credential. | `test_provenance.py` and `test_check_integration.py`. |
-| Offline | No test contacts a server. | `test_support.py`. `test_check_integration.py` runs the remote scenario with the default HTTPS transport, which the isolated Git refuses before it connects. |
+| Offline | No test contacts a server. | `test_support.py`. `test_run_full_integration.py` runs the remote scenario with the default HTTPS transport, which the isolated Git refuses before it connects. |
 
 Every report that these tests produce is also checked with
 `report_violations()` from `tests/support.py`. It encodes the documented
@@ -227,11 +252,11 @@ format independently of `scripts/opentlv_workspace/full_report.py`:
 | Area | Required coverage | Tests |
 | --- | --- | --- |
 | Scenario orchestration | Both scenarios run in order, each with its own report, and a failed scenario neither stops nor changes the other. Each rule that rejects evidence, including a passed report with a failed check and matching reports that miss a pinned repository, each difference between the reports, and pins that cannot be resolved fail the run. | `test_full_integration.py` runs the orchestration against a fake check that writes chosen reports and exit statuses. |
-| End to end | Passing scenarios, a failed existing or remote scenario, uninitialized submodules, a dirty workspace, an invalid `.gitmodules`, and reports that cannot be written give the documented exit status and outcomes. A passed, failed, and unavailable Core smoke with the fake CMake gives the documented exit status and coverage, and an aggregated report of an earlier run that cannot be removed stops the run. Repeated runs replace a stale report and write the same reports and the same aggregated report except for its durations, and no checkout or remote changes. | `test_run_full_integration.py` runs `scripts/run_full_integration.py` against the pinned fixtures and the fake CMake and checks every report with `report_violations()`, `smoke_report_violations()`, and `full_report_violations()`. |
+| End to end | Passing scenarios, a failed existing or remote scenario, a dirty workspace, an invalid `.gitmodules`, and reports that cannot be written give the documented exit status and outcomes. A passed, failed, and unavailable Core smoke with the fake CMake gives the documented exit status and coverage, and an aggregated report of an earlier run that cannot be removed stops the run. Repeated runs replace a stale report and write the same reports and the same aggregated report except for its durations, and no checkout or remote changes. | `test_run_full_integration.py` runs `scripts/run_full_integration.py` against the pinned fixtures and the fake CMake and checks every report with `report_violations()`, `smoke_report_violations()`, and `full_report_violations()`. |
 | Coverage | Every managed repository has a runtime contract, and only Core has a runtime check. A scenario counts as verifying a checkout only with accepted evidence and a verified entry at the pin, a repository without a contract fails the run, and Core gets runtime coverage only from an accepted passed smoke on a checkout that both scenarios verified. | `test_coverage.py` checks the contracts against the real `.gitmodules`. `test_full_integration.py` checks the coverage of fake reports. |
 | Core smoke evidence | A requested smoke runs once after both scenarios, also after they fail, and its old report is removed first. Passed, failed, and unavailable reports in the documented format are accepted with the matching exit status. A missing, unreadable, malformed, or contradictory report, another scenario, a Core checkout other than the pin, and a workspace revision other than that of the scenarios are rejected, and only a passed smoke lets the run pass. | `test_full_integration.py` runs the orchestration against a fake smoke and checks fixture smoke reports with `smoke_report_violations()`. |
 | Aggregated report | Passing runs with and without the smoke, failed, rejected, unavailable, and stale evidence, unresolved pins, and runs that did not start give the documented status, runs, actual revisions, coverage, and problems. A rejected report is named but contributes nothing else, paths are redacted, and the same evidence gives the same report except for the durations. | `test_full_report.py`, and `test_support.py` for `full_report_violations()` itself. |
-| Community checkout | A community checkout of another repository, at another commit, or with an untracked file fails full integration while Core still passes. A pinned community commit with scripts, a workflow, build files, and hooks that the submodule's Git configuration runs leaves no trace of running, and no checkout changes. | `test_run_full_integration.py` |
+| Community checkout | A community checkout of another repository fails full integration while Core still passes; the other checkout failures take the same verification path, which `test_verification.py` covers. A pinned community commit with scripts, a workflow, build files, and hooks that the submodule's Git configuration runs leaves no trace of running, and no checkout changes. | `test_run_full_integration.py` |
 
 The [Core smoke](integration.md#core-smoke) has two test modules. They run
 the smoke against a fake CMake and CTest from `make_fake_cmake()` and
@@ -247,7 +272,7 @@ format independently of `scripts/opentlv_workspace/core_smoke.py`.
 | Commands and toolchain | The steps run the documented Core README commands in order, in the documented directories, without variables that select another package or installation. CMake is found on `PATH` or with `--cmake`, CTest must be next to it, and a CMake older than 3.15 or without a version is rejected. | `test_core_smoke.py` |
 | Fail-closed steps | A failed, hung, or unstartable command, a package found outside the installation prefix, a missing or extra example test, a failing example, and wrong example output each fail their step, and the steps after it do not run. | `test_core_smoke.py` |
 | Evidence | Both scenarios pass with a verified Core checkout and leave it unchanged. An uninitialized or moved submodule is never built, a step that changes the source fails the smoke, a dirty workspace fails it while the steps still run, submodules without a Core pin fail, and missing CMake gives `unavailable` only when every check passed. Repeated runs write the same report, every temporary directory is removed, and no report or log contains an absolute path of the test. | `test_core_smoke.py` |
-| End to end | A passing smoke exits with `0`, a failed step or an uninitialized submodule with `1` and the end of the step's log, a usage error with `2`, and missing CMake with `3`. A report that cannot be written exits with `1`, and the default output is under the ignored `build/` directory. | `test_run_core_smoke.py` runs `scripts/run_core_smoke.py` against the pinned fixtures and the fake CMake. |
+| End to end | A passing smoke exits with `0`, a failed step with `1` and the end of the step's log, a usage error with `2`, and missing CMake with `3`. A report that cannot be written exits with `1`, and the default output is under the ignored `build/` directory. | `test_run_core_smoke.py` runs `scripts/run_core_smoke.py` against the pinned fixtures and the fake CMake. |
 
 The workspace as a whole has one end-to-end test module. It serves a
 fixture remote for every repository of the real `.gitmodules`:
@@ -319,7 +344,8 @@ suite does not exercise:
 The `Tests` workflow runs this suite with `scripts/run_tests.py` on hosted
 Windows, Linux, and macOS runners with every supported CPython release, and
 fails on an unexpected skip. It runs for pull requests to `main`, pushes to
-`main`, and on demand. See the [test matrix](ci.md#test-matrix) for the
+`main`, and on demand, and for pull requests to and pushes to the
+[temporary `develop` branch](ci.md#temporary-develop-branch). See the [test matrix](ci.md#test-matrix) for the
 commands and [required checks](governance.md#required-checks) for the merge
 gate. Pull requests record their local commands and results separately from
 hosted CI results.
@@ -380,10 +406,12 @@ run reports two.
 ### Local runs
 
 Each run used `python scripts/run_tests.py --python <version>`, offline,
-from a checkout that contains this document. The suite has 619 tests.
+from a checkout that contains this document. The suite has 516 tests.
 
 | Date | Platform | Python | Git | Result |
 | --- | --- | --- | --- | --- |
+| 2026-12-13 | Windows 10 22H2 (10.0.19045), x86-64, NTFS | CPython 3.15.2 | 2.56.1.windows.2 | 511 passed, 5 skipped as expected |
+| 2026-12-13 | Ubuntu 26.04.1 LTS on WSL 2, x86-64, tmpfs temporary directory | CPython 3.14.4 | 2.53.0 | 514 passed, 2 skipped as expected |
 | 2026-12-09 | Windows 10 22H2 (10.0.19045), x86-64, NTFS | CPython 3.11.9 | 2.56.1.windows.1 | 614 passed, 5 skipped as expected |
 | 2026-12-09 | Windows 10 22H2 (10.0.19045), x86-64, NTFS | CPython 3.14.10 | 2.56.1.windows.1 | 614 passed, 5 skipped as expected |
 | 2026-12-09 | Ubuntu 26.04.1 LTS on WSL 2, x86-64, tmpfs temporary directory | CPython 3.14.4 | 2.53.0 | 617 passed, 2 skipped as expected |
@@ -408,9 +436,11 @@ from a checkout that contains this document. The suite has 619 tests.
 
 The Windows runs had no symbolic link privilege, so the symbolic link
 tests ran only on Linux. On Linux the checkout was on the Windows drive and
-the test fixtures in the Linux temporary directory `/tmp`, a tmpfs. Of the
-rows of 2026-12-09, the fourth to sixth record the earlier suite of 590
-tests and the last two the suite of 554 tests, the
+the test fixtures in the Linux temporary directory `/tmp`, a tmpfs. The
+rows of 2026-12-13 record the current suite, run without `--python`. Of
+the rows of 2026-12-09, the first three record the earlier suite of 619
+tests, the fourth to sixth the suite of 590 tests, and the last two the
+suite of 554 tests, the
 row of 2026-12-08 records the earlier suite of 564 tests, the rows of
 2026-12-07 the suite of 479 tests, the rows of 2026-12-04 the suite of
 377 tests, and the rows of 2026-12-03 the suite of 215 tests; CPython 3.11

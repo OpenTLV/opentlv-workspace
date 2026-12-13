@@ -19,7 +19,6 @@ from tests.support import (
     isolate_git,
     make_host,
     run_git,
-    set_gitlinks,
     workspace_text,
     write_text,
 )
@@ -49,10 +48,6 @@ class CheckWorkspaceTest(unittest.TestCase):
 
     def test_repository_checkout_is_consistent(self) -> None:
         self.assertEqual(self.problems(REPOSITORY_ROOT), [])
-
-    def test_uninitialized_submodules_are_not_required(self) -> None:
-        root = make_host(self.base / "parent")
-        self.assertEqual(self.problems(root), [])
 
     def test_host_under_another_directory_name(self) -> None:
         root = make_host(self.base / "a" / "b", name="my workspace")
@@ -143,33 +138,6 @@ class CheckWorkspaceTest(unittest.TestCase):
             self.problems(root),
             ["opentlv.code-workspace: is not valid UTF-8; save the file as UTF-8"],
         )
-
-    def test_index_is_checked_not_head(self) -> None:
-        root = make_host(self.base / "parent")
-        revision = commit_all(root, "Add submodules")
-        set_gitlinks(root, {"repos/tools": SHA})
-        self.assertEqual(
-            self.problems(root),
-            [
-                "Gitlinks: repos/tools: is a Gitlink without an entry in "
-                ".gitmodules; add the submodule properly or remove the Gitlink",
-                NOT_COMPARED,
-            ],
-        )
-        self.assertEqual(self.problems(root, revision), [])
-
-    def test_staged_gitmodules_change_is_checked(self) -> None:
-        root = make_host(self.base / "parent")
-        commit_all(root, "Add submodules")
-        text = gitmodules_text(VALID_ENTRIES).replace(
-            "https://github.com/OpenTLV/opentlv.git", "https://example.com/x/y.git"
-        )
-        write_text(root / ".gitmodules", text)
-        # Unstaged, the change is not seen; staged, it is.
-        self.assertEqual(self.problems(root), [])
-        set_gitlinks(root, {})
-        commit_all(root, "Change the URL")
-        self.assertNotEqual(self.problems(root), [])
 
 
 if __name__ == "__main__":

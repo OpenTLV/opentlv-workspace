@@ -127,13 +127,16 @@ tree, and uncommitted changes, also when verification fails.
 
 - A submodule that is not initialized, whose path is missing or an empty
   directory, is reported and never initialized. Initialize it with
-  `git submodule update --init -- repos/<name>`, which checks out the pin,
-  or use the remote scenario.
+  `git submodule update --init --checkout -- repos/<name>`, which checks
+  out the pin, or use the remote scenario.
 - A path that is not a usable checkout, such as a plain directory with
   files, is reported and left as it is.
 - A checkout at another commit, or with uncommitted changes or untracked
-  files, is reported and left as it is. Run `git submodule update` to
-  return it to the pinned commit, or use the remote scenario.
+  files, is reported and left as it is. To return it to the pinned
+  commit, check its branch and changes and run
+  `git submodule update --checkout -- repos/<name>`, as
+  [synchronize the pins](development.md#synchronize-the-pins) describes,
+  or use the remote scenario.
 - Directories under `repos/` that `.gitmodules` does not list are ignored.
 
 ### Remote scenario

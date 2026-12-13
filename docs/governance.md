@@ -109,6 +109,35 @@ Limitations:
 On 2026-11-27, every commit on `main` had a verified signature, including
 the regular merge commit `bab14aa` and the commit it introduced, `01320d7`.
 
+## Temporary develop branch
+
+The Git submodule migration of [#111] is a breaking change that spans
+several pull requests. Until it is complete, it is collected on the
+temporary `develop` branch, and `main` stays on the 0.1 layout:
+
+1. Every migration pull request targets `develop`. Other changes still
+   target `main`. The CI preparation of [#115], merged into `main` first,
+   was the only migration change outside `develop`.
+2. A temporary ruleset protects `develop` with the requirements of
+   `main-protection`: signed commits, pull requests with regular merge
+   commits, resolved conversations, an up-to-date branch, the `quality`,
+   `tests`, and `workflow-analyzers` checks, CodeQL, and no force pushes
+   or deletion. The PR, Tests, and Workflow analyzers workflows also run
+   for `develop`; see [temporary develop branch](ci.md#temporary-develop-branch).
+   The protection was verified with the disposable pull request #120,
+   recorded in [#115].
+3. Nothing is released or published from `develop`. The Release workflow
+   and its `release` environment accept only `main`.
+4. When the migration is complete and validated in [#117], one reviewed
+   pull request merges `develop` into `main` under the full protection of
+   `main`, and its merge candidate passes every required check.
+5. Before the 0.2.0 release is prepared, development returns to `main`. A
+   reviewed cleanup pull request on `main` removes the `develop` triggers
+   from the workflows and this section, the maintainer removes the
+   temporary ruleset and deletes `develop` after confirming that no work
+   remains on it, and `main-protection`, CI, and the main-only release
+   policy are verified unchanged.
+
 ## Actions and dependency security
 
 | Control | Setting | Evidence |
@@ -186,3 +215,6 @@ provenance and license of any external material when it is added.
 [default setup configuration]: https://api.github.com/repos/OpenTLV/opentlv-workspace/code-scanning/default-setup
 [organization security configuration]: https://api.github.com/repos/OpenTLV/opentlv-workspace/code-security-configuration
 [code scanning analyses]: https://api.github.com/repos/OpenTLV/opentlv-workspace/code-scanning/analyses
+[#111]: https://github.com/OpenTLV/opentlv-workspace/issues/111
+[#115]: https://github.com/OpenTLV/opentlv-workspace/issues/115
+[#117]: https://github.com/OpenTLV/opentlv-workspace/issues/117

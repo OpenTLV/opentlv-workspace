@@ -101,23 +101,6 @@ class CheckIntegrationScriptTest(unittest.TestCase):
             item for item in report["repositories"] if item["directory"] == directory
         )
 
-    def test_verified_submodules_exit_zero_with_a_report(self) -> None:
-        self.workspace.init_submodules()
-        before = snapshot(self.workspace.parent)
-        result, report = self.check("existing")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stderr, "")
-        self.assertEqual(snapshot(self.workspace.parent), before)
-        self.assertEqual(report["status"], "passed")
-        self.assertEqual(report["scenario"], "existing")
-        revision = run_git("rev-parse", "HEAD", cwd=self.host).strip()
-        self.assertIn(f"Workspace revision: {revision} (verified)", result.stdout)
-        self.assertIn(
-            "Checked 2 managed repositories: 2 verified, 0 failed, 0 not checked.",
-            result.stdout,
-        )
-        self.assertIn(f"Report: {self.report}", result.stdout)
-
     def test_failed_checkouts_exit_one_with_actionable_evidence(self) -> None:
         # test_verification.py covers each failure; this run checks how the
         # script reports two of them.
@@ -161,16 +144,6 @@ class CheckIntegrationScriptTest(unittest.TestCase):
         )
         self.assertIn("2 problem(s) found", result.stderr)
 
-    def test_missing_checkouts_are_reported_not_cloned(self) -> None:
-        result, report = self.check("existing")
-        self.assertEqual(result.returncode, 1)
-        self.assertEqual(
-            [item["status"] for item in report["repositories"]], ["failed", "failed"]
-        )
-        self.assertEqual(
-            sorted(os.listdir(self.workspace.parent)), ["opentlv-workspace"]
-        )
-
     def test_writes_the_default_report_in_the_host_build_directory(self) -> None:
         self.workspace.init_submodules()
         result = run("existing", "--root", str(self.host), cwd=self.base)
@@ -198,32 +171,6 @@ class CheckIntegrationScriptTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("the report cannot be written", result.stderr)
 
-    def test_dirty_workspace_exits_one(self) -> None:
-        self.workspace.init_submodules()
-        write_text(self.host / "scratch.txt", "scratch\n")
-        result, report = self.check("existing")
-        self.assertEqual(result.returncode, 1)
-        self.assertEqual(report["workspace"]["status"], "failed")
-        self.assertIn("error: host checkout: ", result.stderr)
-        self.assertIn("scratch.txt", result.stderr)
-        # Once committed, the same workspace passes under its new revision.
-        revision = commit_all(self.host, "Add scratch file")
-        result, report = self.check("existing")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(report["workspace"]["revision"], revision)
-
-    def test_https_remote_run_never_contacts_a_server(self) -> None:
-        # HTTPS is the default transport. The isolated Git refuses it, so the
-        # fetch fails without a connection, as it would without network.
-        result, report = self.check("remote", transport=None)
-        self.assertEqual(result.returncode, 1)
-        self.assertEqual(
-            [item["status"] for item in report["repositories"]], ["failed", "failed"]
-        )
-        for item in report["repositories"]:
-            self.assertIn("git fetch failed", item["problem"])
-        self.assertNotIn("https://", result.stdout + result.stderr)
-
     def test_invalid_submodules_exit_one_and_still_write_a_report(self) -> None:
         break_submodules(self.workspace.host)
         result, report = self.check("existing")
@@ -245,8 +192,18 @@ class CheckIntegrationScriptTest(unittest.TestCase):
         existing_result, existing = self.check("existing")
         remote_result, remote = self.check("remote")
         self.assertEqual(existing_result.returncode, 0, existing_result.stderr)
+        self.assertEqual(existing_result.stderr, "")
         self.assertEqual(remote_result.returncode, 0, remote_result.stderr)
-        self.assertEqual(remote["status"], "passed")
+        self.assertEqual(existing["status"], "passed")
+        revision = run_git("rev-parse", "HEAD", cwd=self.host).strip()
+        self.assertIn(
+            f"Workspace revision: {revision} (verified)", existing_result.stdout
+        )
+        self.assertIn(
+            "Checked 2 managed repositories: 2 verified, 0 failed, 0 not checked.",
+            existing_result.stdout,
+        )
+        self.assertIn(f"Report: {self.report}", existing_result.stdout)
         self.assertEqual({**existing, "scenario": "remote"}, remote)
         # The remote run created its checkouts in the temporary directory,
         # which check() has found empty again, and changed nothing else.

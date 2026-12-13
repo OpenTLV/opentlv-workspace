@@ -341,43 +341,6 @@ class SelectExistingTest(_ScenarioTest):
             READ_ONLY_COMMANDS | {("ls-files",), ("status",)},
         )
 
-    def test_checkout_at_another_revision_is_rejected_unchanged(self) -> None:
-        paths = self.workspace.init_submodules()
-        newer = self.push("opentlv", "newer\n")
-        bare = self.remotes / "OpenTLV" / "opentlv.git"
-        run_git("fetch", "--quiet", str(bare), "main", cwd=paths["opentlv"])
-        run_git("checkout", "--quiet", "--detach", "FETCH_HEAD", cwd=paths["opentlv"])
-        before = snapshot(self.base)
-        selected = select_existing(self.plan())
-        self.assertProblem(
-            selected,
-            "opentlv",
-            f"is at {newer}, not at the pinned commit {self.revisions['opentlv']}",
-        )
-        self.assertIsNone(selected.checkouts[0].problem)
-        verified = selected.checkouts[1].verification
-        assert verified is not None
-        self.assertIs(verified.failed, Check.REVISION)
-        self.assertEqual(verified.revision, newer)
-        self.assertEqual(head(paths["opentlv"]), newer)
-        self.assertEqual(snapshot(self.base), before)
-
-    def test_dirty_checkout_is_rejected_unchanged(self) -> None:
-        paths = self.workspace.init_submodules()
-        write_text(paths["opentlv"] / "README.md", "unstaged\n")
-        write_text(paths["opentlv"] / "untracked.txt", "untracked\n")
-        # ignore = all hides the changes from git status in the host.
-        self.assertEqual(run_git("status", "--porcelain", cwd=self.host), "")
-        before = snapshot(self.base)
-        selected = select_existing(self.plan())
-        self.assertProblem(
-            selected,
-            "opentlv",
-            "has uncommitted changes: 1 changed tracked path and 1 untracked path",
-        )
-        self.assertIsNone(selected.checkouts[0].problem)
-        self.assertEqual(snapshot(self.base), before)
-
     def test_missing_checkout_is_reported_and_never_cloned(self) -> None:
         paths = self.workspace.init_submodules()
         missing = paths[".github"]
@@ -402,22 +365,6 @@ class SelectExistingTest(_ScenarioTest):
         self.assertIsNone(selected.checkouts[1].problem)
         self.assertEqual(snapshot(self.base), before)
 
-    def test_conflicting_checkout_is_reported_unchanged(self) -> None:
-        self.workspace.init_submodules()
-        wrong = self.repos / "opentlv"
-        run_git(
-            "remote", "set-url", "origin", "git@github.com:Other/opentlv.git", cwd=wrong
-        )
-        before = snapshot(self.base)
-        selected = select_existing(self.plan())
-        self.assertProblem(
-            selected,
-            "opentlv",
-            "identifies github.com/Other/opentlv, not github.com/OpenTLV/opentlv",
-        )
-        self.assertIsNone(selected.checkouts[0].problem)
-        self.assertEqual(snapshot(self.base), before)
-
     def test_uninitialized_submodule_is_reported_and_never_initialized(self) -> None:
         self.workspace.init_submodules()
         run_git(
@@ -434,11 +381,6 @@ class SelectExistingTest(_ScenarioTest):
         )
         self.assertIsNone(selected.checkouts[1].problem)
         self.assertEqual(snapshot(self.base), before)
-
-    def test_never_initialized_workspace_reports_every_submodule(self) -> None:
-        selected = select_existing(self.plan())
-        for name in (".github", "opentlv"):
-            self.assertProblem(selected, name, "is not initialized")
 
     def test_directory_that_is_not_a_checkout_is_reported(self) -> None:
         self.workspace.init_submodules()
@@ -504,13 +446,6 @@ class RemoteCheckoutsTest(_ScenarioTest):
         self.assertFalse(root.exists())
         self.assertEqual(os.listdir(self.temporary), [])
 
-    def test_uses_the_system_temporary_directory_by_default(self) -> None:
-        with mock.patch.object(tempfile, "tempdir", str(self.temporary)):
-            with remote_checkouts(self.plan()) as selected:
-                self.assertEqual(selected.directory.parent, self.temporary)
-                self.assertEqual(selected.diagnostics, ())
-        self.assertEqual(os.listdir(self.temporary), [])
-
     def test_leaves_developer_checkouts_and_remotes_unchanged(self) -> None:
         paths = self.workspace.init_submodules()
         write_text(paths["opentlv"] / "untracked.txt", "keep\n")
@@ -547,13 +482,6 @@ class RemoteCheckoutsTest(_ScenarioTest):
                 head(selected.checkouts[0].path), self.revisions[".github"]
             )
             self.assertEqual(len(selected.diagnostics), 1)
-        self.assertEqual(os.listdir(self.temporary), [])
-
-    def test_unreachable_remote_is_reported(self) -> None:
-        remove_tree(self.remotes / "OpenTLV" / ".github.git")
-        with remote_checkouts(self.plan(), base=self.temporary) as selected:
-            self.assertProblem(selected, ".github", "git fetch failed")
-            self.assertIsNone(selected.checkouts[1].problem)
         self.assertEqual(os.listdir(self.temporary), [])
 
     def test_every_command_is_bounded_and_none_contacts_other_remotes(

@@ -443,14 +443,6 @@ class CollectSmokeTest(TemporaryTest):
         self.assertEqual([item["source"] for item in report["problems"]], ["cmake"])
         self.assertFalse((self.output / "logs").exists())
 
-    def test_old_cmake_makes_the_smoke_unavailable(self) -> None:
-        self.workspace.init_submodules()
-        os.environ["FAKE_SMOKE_VERSION"] = "cmake version 3.10.2"
-        cmake = make_fake_cmake(self.tmp / "old")
-        evidence, report = self.collect(Scenario.EXISTING, toolchain=None, cmake=cmake)
-        self.assertEqual(evidence.status, SmokeStatus.UNAVAILABLE)
-        self.assertIn("older than 3.15", report["problems"][0]["message"])
-
     def test_unavailable_smoke_with_a_failed_check_fails(self) -> None:
         # The Core submodule is not initialized, so the smoke fails although
         # it could not have run anyway.

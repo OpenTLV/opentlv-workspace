@@ -115,13 +115,15 @@ Python versions the suite has been validated on.
 
 [Contributor tooling](tooling.md#running-the-checks) lists every hook and
 its configuration. Before opening a pull request, also run
-`git diff --check origin/main` to find whitespace errors that the change
-introduces.
+`git diff --check origin/<target>` against its target branch to find
+whitespace errors that the change introduces.
 
 On a pull request, the `PR` workflow runs the same pre-commit checks, and
 the `Tests` workflow runs the layout check and the tests on Windows,
 Linux, and macOS with every supported Python version. The same matrix
-checks each push to `main` and can be run on demand.
+checks each push to `main` and to the
+[temporary `develop` branch](ci.md#temporary-develop-branch), and can be
+run on demand.
 See [continuous integration](ci.md). Record the checks you ran locally and
 their results in the pull request, separately from the CI results.
 
@@ -141,16 +143,27 @@ and checks out the pinned commit with a detached `HEAD`. To clone over SSH,
 see [clone over SSH](#clone-over-ssh) before you initialize.
 
 To initialize only some submodules, name their paths, for example
-`git submodule update --init -- repos/opentlv`. The workspace needs no
+`git submodule update --init --checkout -- repos/opentlv`. The workspace needs no
 nested submodules, so `--recursive` is not needed. Each managed repository
 has its own contributor setup, which the workspace does not install.
+
+Run `git submodule update --init` without paths only in a fresh clone,
+before you work in any submodule. In a workspace that is already set up,
+it also moves every initialized submodule to its pin and detaches a
+branch you are working on. To initialize a submodule that was added
+later, name its path. To move initialized submodules to new pins, follow
+[synchronize the pins](#synchronize-the-pins).
 
 ### Clone over SSH
 
 `.gitmodules` always names the canonical HTTPS URLs. To clone over SSH,
-copy the URLs into the `.git/config` of your host checkout with
-`git submodule init`, change them there, and then clone. In Git Bash or
-another POSIX shell, from the host checkout:
+set the SSH URL of a submodule in the `.git/config` of your host checkout
+before Git clones it. Changing a URL never moves a checkout; only the
+clone at the end of each procedure below checks out a commit. The
+commands run in Git Bash or another POSIX shell, from the host checkout.
+
+In a fresh clone, before any submodule is initialized, copy the URLs with
+`git submodule init`, change them, and then clone every submodule:
 
 ```sh
 git submodule init
@@ -158,14 +171,46 @@ git config --file .gitmodules --get-regexp '\.url$' |
   while read -r key url; do
     git config "$key" "git@github.com:${url#https://github.com/}"
   done
-git submodule update
+git submodule update --checkout
 ```
 
-This changes only this host checkout. The `origin` of each submodule is
-then its SSH URL, which [checkout verification](integration.md#checkout-verification)
-accepts like the HTTPS URL. `git submodule sync` resets the URLs to those
-of `.gitmodules`, and a submodule added later starts with its HTTPS URL;
-run the commands again in either case.
+The `origin` of each submodule is then its SSH URL, which
+[checkout verification](integration.md#checkout-verification) accepts
+like the HTTPS URL. This changes only this host checkout.
+
+In a workspace that is already set up, never run these commands again,
+because `git submodule update` without paths moves every initialized
+submodule. Instead:
+
+- For a submodule that was added later, set its URL and initialize only
+  that path. Git keeps a URL that is already set:
+
+  ```sh
+  git config submodule.repos/<name>.url git@github.com:<owner>/<name>.git
+  git submodule update --init --checkout -- repos/<name>
+  ```
+
+- `git submodule sync` resets the URLs in `.git/config` and the `origin`
+  of each initialized submodule to the HTTPS URLs of `.gitmodules`, without
+  moving a checkout. Avoid it, or restore the SSH URLs afterwards without
+  cloning or checking out anything:
+
+  ```sh
+  git config --file .gitmodules --get-regexp '\.url$' |
+    while read -r key url; do
+      ssh="git@github.com:${url#https://github.com/}"
+      path=${key#submodule.}
+      path=${path%.url}
+      git config "$key" "$ssh"
+      if [ -e "$path/.git" ]; then
+        git -C "$path" remote set-url origin "$ssh"
+      fi
+    done
+  ```
+
+  The submodule name equals its path, as
+  [entries](layout.md#entries) requires, so `path` is the directory of
+  the submodule.
 
 You can instead rewrite the URLs for every repository on your machine with
 a global setting. It changes every HTTPS URL of the OpenTLV organization
@@ -190,15 +235,83 @@ is on another commit or has local changes. See
 
 - `git submodule status` lists each submodule with its checked-out commit
   and marks one that is not at its Gitlink with `+`.
-- `git submodule update -- repos/<name>` returns a submodule to its pinned
-  commit with a detached `HEAD`. Like `git checkout`, it keeps uncommitted
-  changes, or refuses if they conflict with the pinned commit.
+- `git submodule update --checkout -- repos/<name>` returns a submodule to
+  its pinned commit with a detached `HEAD`. Like `git checkout`, it keeps uncommitted
+  changes, or refuses if they conflict with the pinned commit. Run it only
+  for a submodule whose current branch and changes you have checked, as
+  [synchronize the pins](#synchronize-the-pins) describes.
 - Changing a pin is a reviewed change of the host. Stage it with
   `git add --force -- repos/<name>` and follow
   [reviewing and changing pins](integration.md#reviewing-and-changing-pins).
-- After pulling a host commit that changes a pin, run
-  `git submodule update` to move the initialized submodules to the new
-  pins.
+  Only the exact path of a submodule stages its Gitlink: `git add .`,
+  `git add --all`, `git add --force repos/`, and `git commit -a` leave the
+  pins unchanged. Check the staged pins before every host commit with
+  `git diff --cached --ignore-submodules=none --submodule=log`.
+
+Nothing in the workspace updates a submodule for you. The scripts only
+read the submodules, and no hook or workflow of the workspace moves,
+detaches, or resets a development checkout. Keep it that way in your own
+configuration: do not set `submodule.recurse` to `true` in the host and do
+not pass `--recurse-submodules` to `git pull`, `git checkout`, or
+`git switch` there. Either makes Git move every initialized submodule to
+the new pins on its own and detaches the branch you work on.
+
+### Synchronize the pins
+
+Pull the host without touching the submodules, whatever your local Git
+configuration says:
+
+```sh
+git pull --no-recurse-submodules
+```
+
+A submodule whose pin changed then stays where it was and is marked with
+`+` by `git submodule status`. Moving it to the new pin is your decision
+for each submodule:
+
+1. List the pins that the pull changed, with the commits between the old
+   and the new pin:
+
+   ```sh
+   git diff --ignore-submodules=none --submodule=log ORIG_HEAD HEAD -- repos/
+   ```
+
+2. For each changed submodule, check its branch, its uncommitted and
+   untracked changes, and the commit it is on:
+
+   ```sh
+   git -C repos/<name> status --branch --untracked-files=all
+   git -C repos/<name> log --oneline --decorate -1
+   ```
+
+3. Keep the work that you want before the submodule moves:
+
+   - Commit changes on a branch and push the branch, or stash them,
+     including untracked files, with
+     `git -C repos/<name> stash push --include-untracked`.
+   - If `HEAD` is detached and has commits that no branch contains, create
+     a branch for them first with
+     `git -C repos/<name> switch --create <branch>`. A branch keeps its
+     commits when the submodule is detached; a detached `HEAD` does not.
+   - Leave a submodule on its branch if you are still working there. The
+     [existing scenario](integration.md#existing-scenario) then reports it
+     while it is not at its pin, which is expected.
+
+4. Move only the submodules you checked, by path. `--checkout` checks out
+   the pin even if your configuration sets another update mode, such as
+   `rebase` or `merge`, for the submodule:
+
+   ```sh
+   git submodule update --checkout -- repos/<name>
+   ```
+
+5. Confirm with `git submodule status` that each submodule you moved is
+   at its pin, without `+`.
+
+A submodule that the pull added is initialized with
+`git submodule update --init --checkout -- repos/<name>`; to clone it over
+SSH, set its URL first as [clone over SSH](#clone-over-ssh) describes. A
+removed submodule stays on disk until you delete it.
 
 ## Open the editor workspace
 
@@ -226,7 +339,10 @@ roots still work, so the file is usable with only the host checked out.
 ## Make a change
 
 1. Create a branch from the current `main` as described in the
-   [contribution guidelines].
+   [contribution guidelines]. Work on the Git submodule migration of
+   [#111] branches from `develop` instead and targets it with the pull
+   request until the migration is merged into `main`; see
+   [temporary develop branch](governance.md#temporary-develop-branch).
 2. Follow the [formatting and line endings](layout.md#formatting-and-line-endings)
    settings. An editor with [EditorConfig](https://editorconfig.org/)
    support applies most of them.
@@ -267,3 +383,4 @@ community files that replace them.
 [security policy]: https://github.com/OpenTLV/opentlv-workspace/security/policy
 [Using Python on Windows]: https://docs.python.org/3/using/windows.html
 [about Execution Policies]: https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_execution_policies
+[#111]: https://github.com/OpenTLV/opentlv-workspace/issues/111

@@ -14,10 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- Removed support for verifying 0.1.0 and 0.1.0-rc.1 release evidence, provenance reports, and snapshots with the Workspace tools; verify them with the tools of the `v0.1.0` tag. Published tags, GitHub Releases, source archives, and evidence are unchanged. (#116)
 - Removed `scripts/bootstrap.py`, `scripts/checkout_pinned_siblings.py`, `scripts/check_inventory.py`, `repositories.toml`, and `integration.toml`, with their modules and documents; use `git submodule update --init` and `scripts/check_layout.py`. 0.2 keeps no compatibility with the 0.1 layout or evidence; see the migration guide. (#113)
 
 ### Changed
 
+- Consolidated the workspace tests from 541 to 516 by removing cases that repeated a failure already tested at a lower level or only showed Git's own behavior, and documented which Git behavior the suite tests; the safety and evidence checks keep their coverage. (#116)
+- Documented that GitHub-generated source archives of a release contain only the host repository and no submodule content; clone the tag and run `git submodule update --init` to get the pinned repositories. (#116)
+- Documented how to move initialized submodules to new pins after a pull without detaching a development branch, that only a fresh clone runs `git submodule update` without paths, how to clone a later submodule over SSH or restore SSH URLs without moving the others, and that no Workspace tool updates a submodule. (#116)
+- Documented the temporary `develop` branch of the 0.2 migration and that releases are published only from `main`. (#116)
 - Changed the version of the provenance, Core smoke, aggregated report, and release snapshot formats to 2, which name the existing scenario `existing`; tools reject version 1 evidence. (#114)
 - Renamed the `sibling` checkout scenario to `existing`, which verifies the initialized submodules and never initializes or changes one, including the `core-smoke` input of the Full integration workflow and the `full-existing` release job. (#114)
 - Changed Full integration and the release snapshot to read the pins from `.gitmodules` and the Gitlinks of `HEAD`, and to fail for a staged Gitlink change that `git status` hides. (#114)

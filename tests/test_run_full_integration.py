@@ -267,51 +267,6 @@ class RunFullIntegrationScriptTest(unittest.TestCase):
         del aggregated["durations_ms"], self.aggregated["durations_ms"]
         self.assertEqual(self.aggregated, aggregated)
 
-    def test_failed_existing_scenario_keeps_the_remote_result(self) -> None:
-        paths = self.workspace.init_submodules()
-        write_text(paths["opentlv"] / "README.md", "changed\n")
-        before = self.protected()
-        result, reports = self.full()
-        self.assertEqual(result.returncode, 1)
-        self.unchanged(before)
-        self.assertEqual(reports["existing"]["status"], "failed")
-        self.assertEqual(reports["remote"]["status"], "passed")
-        self.assertIn("  existing: failed (exit status 1), report ", result.stdout)
-        self.assertIn("  remote: passed (exit status 0), report ", result.stdout)
-        self.assertIn(
-            f"error: github.com/OpenTLV/opentlv: {paths['opentlv']}: has "
-            "uncommitted changes",
-            result.stderr,
-        )
-        self.assertIn(
-            "Full integration failed: 1 of 2 scenarios did not pass, 0 with "
-            "rejected evidence, and 0 problem(s) across the scenarios.",
-            result.stderr,
-        )
-        aggregated = self.aggregated
-        self.assertEqual(aggregated["status"], "failed")
-        self.assertEqual(aggregated["runs"][0]["outcome"], "failed")
-        (core,) = [
-            item
-            for item in aggregated["repositories"]
-            if item["directory"] == "opentlv"
-        ]
-        self.assertEqual(core["verified_in"], ["remote"])
-        self.assertEqual(core["coverage"], "incomplete")
-        self.assertEqual(
-            aggregated["problems"],
-            [{"run": "existing", **item} for item in reports["existing"]["problems"]],
-        )
-
-    def test_uninitialized_submodules_fail_without_being_initialized(self) -> None:
-        result, reports = self.full()
-        self.assertEqual(result.returncode, 1)
-        self.assertEqual(
-            sorted(os.listdir(self.workspace.parent)), ["opentlv-workspace"]
-        )
-        self.assertEqual(reports["existing"]["status"], "failed")
-        self.assertEqual(reports["remote"]["status"], "passed")
-
     def test_failed_remote_scenario_keeps_the_existing_result(self) -> None:
         # HTTPS is the default transport. The isolated Git refuses it, so the
         # fetch fails without a connection, as it would without network.
@@ -336,13 +291,8 @@ class RunFullIntegrationScriptTest(unittest.TestCase):
             self.assertEqual(item["status"], "failed")
             self.assertEqual(item["workspace"]["status"], "failed")
         self.assertIn("2 of 2 scenarios did not pass", result.stderr)
-        # Once committed, both scenarios pass under the new revision.
-        revision = commit_all(self.host, "Add scratch file")
-        result, reports = self.full()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(
-            {item["workspace"]["revision"] for item in reports.values()}, {revision}
-        )
+        self.assertIn("error: host checkout: ", result.stderr)
+        self.assertIn("scratch.txt", result.stderr)
 
     def test_unresolvable_pins_fail_with_both_reports(self) -> None:
         self.workspace.init_submodules()
@@ -368,11 +318,14 @@ class RunFullIntegrationScriptTest(unittest.TestCase):
         output = self.base / "reports"
         # A file where the output directory should be.
         write_text(output, "not a directory\n")
+        assert SYSTEM_GIT is not None
         result = run(
             "--root",
             str(self.host),
             "--transport",
             "ssh",
+            "--git",
+            str(SYSTEM_GIT),
             "--output",
             str(output),
             cwd=self.base,
@@ -388,30 +341,6 @@ class RunFullIntegrationScriptTest(unittest.TestCase):
         self.assertIn("the aggregated report cannot be written", result.stderr)
         self.assertIn("The aggregated report was not written.", result.stderr)
         self.assertEqual(output.read_text(encoding="utf-8"), "not a directory\n")
-
-    def test_writes_reports_to_the_chosen_output_directory(self) -> None:
-        self.workspace.init_submodules()
-        output = self.base / "reports"
-        assert SYSTEM_GIT is not None
-        result = run(
-            "--root",
-            str(self.host),
-            "--transport",
-            "ssh",
-            "--git",
-            str(SYSTEM_GIT),
-            "--output",
-            str(output),
-            cwd=self.base,
-            temporary=self.temporary,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(
-            sorted(os.listdir(output)), ["existing.json", AGGREGATED, "remote.json"]
-        )
-        self.assertEqual(self.aggregated_report(output)["status"], "passed")
-        self.assertFalse(self.output.exists())
-        self.assertIn(f"Reports: {output}", result.stdout)
 
     def community_entry(self, report: dict[str, Any]) -> dict[str, Any]:
         (entry,) = [
@@ -458,7 +387,31 @@ class RunFullIntegrationScriptTest(unittest.TestCase):
             "is ever run\n",
             result.stdout,
         )
-        self.assertIn("Full integration failed: 1 of 2 scenarios", result.stderr)
+        self.assertIn(
+            "Full integration failed: 1 of 2 scenarios did not pass, 0 with "
+            "rejected evidence, and 0 problem(s) across the scenarios.",
+            result.stderr,
+        )
+        self.assertIn("  existing: failed (exit status 1), report ", result.stdout)
+        self.assertIn("  remote: passed (exit status 0), report ", result.stdout)
+        aggregated = self.aggregated
+        self.assertEqual(aggregated["status"], "failed")
+        self.assertEqual(aggregated["runs"][0]["outcome"], "failed")
+        coverage = {
+            item["directory"]: (item["verified_in"], item["coverage"])
+            for item in aggregated["repositories"]
+        }
+        self.assertEqual(
+            coverage,
+            {
+                ".github": (["remote"], "incomplete"),
+                "opentlv": (["existing", "remote"], "checkout-only"),
+            },
+        )
+        self.assertEqual(
+            aggregated["problems"],
+            [{"run": "existing", **item} for item in reports["existing"]["problems"]],
+        )
 
     def test_community_checkout_of_another_repository_fails(self) -> None:
         paths = self.workspace.init_submodules()
@@ -475,31 +428,6 @@ class RunFullIntegrationScriptTest(unittest.TestCase):
             {"repository": "github.com/Fork/.github"},
             "has the remote 'origin' git@github.com:Fork/.github.git, which "
             "identifies github.com/Fork/.github, not github.com/OpenTLV/.github",
-        )
-
-    def test_community_checkout_at_another_commit_fails(self) -> None:
-        paths = self.workspace.init_submodules()
-        write_text(paths[".github"] / "newer.txt", "newer\n")
-        newer = commit_all(paths[".github"], "Add a newer commit")
-        self.assert_community_blocks(
-            self.protected(),
-            "revision",
-            {"repository": "github.com/OpenTLV/.github", "revision": newer},
-            f"is at {newer}, not at the pinned commit "
-            f"{self.workspace.revisions['.github']}",
-        )
-
-    def test_dirty_community_checkout_fails(self) -> None:
-        paths = self.workspace.init_submodules()
-        write_text(paths[".github"] / "scratch.txt", "scratch\n")
-        self.assert_community_blocks(
-            self.protected(),
-            "clean-work-tree",
-            {
-                "repository": "github.com/OpenTLV/.github",
-                "revision": self.workspace.revisions[".github"],
-            },
-            "has uncommitted changes: 1 untracked path, such as 'scratch.txt'",
         )
 
     def test_community_content_is_never_run(self) -> None:
