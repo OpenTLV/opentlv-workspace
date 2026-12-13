@@ -164,8 +164,9 @@ the public source ZIP against the tagged tree. The RC must be a public
 prerelease and the final must be a public stable release. Verify both
 stable snapshot attestations. Save the original ZIPs, download URLs,
 digests, signature and verification results before the Actions artifacts'
-`expires_at` dates. The public Release supplies source archives. Snapshots
-and reports are available from the publishing run.
+`expires_at` dates. The public Release supplies source archives, which
+contain only the host repository and none of the submodule content.
+Snapshots and reports are available from the publishing run.
 
 ## Close the v0.1.0 milestone
 

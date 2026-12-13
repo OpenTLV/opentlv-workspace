@@ -156,6 +156,13 @@ names and have different ZIP digests. Compare file paths and bytes to
 `git archive` of the verified commit after removing the top-level
 directory. GitHub generates these archives separately from the workflow.
 
+From 0.2, the source archives hold only the host repository. GitHub, like
+`git archive`, leaves out the content of submodules, so `repos/` holds no
+files of the managed repositories, and the comparison below covers the
+host files only. The release snapshot records the pin of each managed
+repository. To get their sources, clone the tag and initialize the
+submodules with `git submodule update --init`.
+
 ```bash
 source_url="https://github.com/$repo/archive/refs/tags/$tag.zip"
 # To verify the archive URL from the Release API instead:

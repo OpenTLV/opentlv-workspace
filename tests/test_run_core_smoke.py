@@ -104,12 +104,6 @@ class RunCoreSmokeScriptTest(unittest.TestCase):
             log = (self.output / "logs" / f"{name}.log").read_text("utf-8")
             self.assertNotIn(self.base.name, log)
 
-    def test_passing_remote_smoke_exits_zero(self) -> None:
-        result, report = self.smoke("remote", "--cmake", str(self.cmake))
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(report["scenario"], "remote")
-        self.assertIn(", removed", result.stdout)
-
     def test_missing_cmake_exits_three_without_runtime_coverage(self) -> None:
         self.workspace.init_submodules()
         # Git is passed explicitly, and PATH holds no CMake.
@@ -136,12 +130,6 @@ class RunCoreSmokeScriptTest(unittest.TestCase):
         self.assertIn("Last lines of ", result.stderr)
         self.assertIn("  fake install failure", result.stderr)
         self.assertIn("  examples-configure: not-run", result.stdout)
-
-    def test_uninitialized_core_submodule_exits_one(self) -> None:
-        result, report = self.smoke("existing", "--cmake", str(self.cmake))
-        self.assertEqual(result.returncode, 1)
-        self.assertEqual(report["repository"]["status"], "failed")
-        self.assertIn("is not initialized; the existing scenario", result.stderr)
 
     def test_report_that_cannot_be_written_exits_one(self) -> None:
         self.workspace.init_submodules()

@@ -115,13 +115,15 @@ Python versions the suite has been validated on.
 
 [Contributor tooling](tooling.md#running-the-checks) lists every hook and
 its configuration. Before opening a pull request, also run
-`git diff --check origin/main` to find whitespace errors that the change
-introduces.
+`git diff --check origin/<target>` against its target branch to find
+whitespace errors that the change introduces.
 
 On a pull request, the `PR` workflow runs the same pre-commit checks, and
 the `Tests` workflow runs the layout check and the tests on Windows,
 Linux, and macOS with every supported Python version. The same matrix
-checks each push to `main` and can be run on demand.
+checks each push to `main` and to the
+[temporary `develop` branch](ci.md#temporary-develop-branch), and can be
+run on demand.
 See [continuous integration](ci.md). Record the checks you ran locally and
 their results in the pull request, separately from the CI results.
 
@@ -144,6 +146,13 @@ To initialize only some submodules, name their paths, for example
 `git submodule update --init -- repos/opentlv`. The workspace needs no
 nested submodules, so `--recursive` is not needed. Each managed repository
 has its own contributor setup, which the workspace does not install.
+
+Run `git submodule update --init` without paths only in a fresh clone,
+before you work in any submodule. In a workspace that is already set up,
+it also moves every initialized submodule to its pin and detaches a
+branch you are working on. To initialize a submodule that was added
+later, name its path. To move initialized submodules to new pins, follow
+[synchronize the pins](#synchronize-the-pins).
 
 ### Clone over SSH
 
@@ -192,13 +201,66 @@ is on another commit or has local changes. See
   and marks one that is not at its Gitlink with `+`.
 - `git submodule update -- repos/<name>` returns a submodule to its pinned
   commit with a detached `HEAD`. Like `git checkout`, it keeps uncommitted
-  changes, or refuses if they conflict with the pinned commit.
+  changes, or refuses if they conflict with the pinned commit. Run it only
+  for a submodule whose current branch and changes you have checked, as
+  [synchronize the pins](#synchronize-the-pins) describes.
 - Changing a pin is a reviewed change of the host. Stage it with
   `git add --force -- repos/<name>` and follow
   [reviewing and changing pins](integration.md#reviewing-and-changing-pins).
-- After pulling a host commit that changes a pin, run
-  `git submodule update` to move the initialized submodules to the new
-  pins.
+  Only the exact path of a submodule stages its Gitlink: `git add .`,
+  `git add --all`, `git add --force repos/`, and `git commit -a` leave the
+  pins unchanged. Check the staged pins before every host commit with
+  `git diff --cached --ignore-submodules=none --submodule=log`.
+
+Nothing in the workspace updates a submodule for you. The scripts only
+read the submodules, and no hook or workflow of the workspace moves,
+detaches, or resets a development checkout. Keep it that way in your own
+configuration: do not set `submodule.recurse` to `true` in the host and do
+not pass `--recurse-submodules` to `git pull`, `git checkout`, or
+`git switch` there. Either makes Git move every initialized submodule to
+the new pins on its own and detaches the branch you work on.
+
+### Synchronize the pins
+
+A plain `git pull` of the host never changes a submodule checkout. After
+a pull, a
+submodule whose pin changed stays where it was and is marked with `+` by
+`git submodule status`. Moving it to the new pin is your decision for each
+submodule:
+
+1. List the pins that the pull changed, with the commits between the old
+   and the new pin:
+
+   ```sh
+   git diff --ignore-submodules=none --submodule=log ORIG_HEAD HEAD -- repos/
+   ```
+
+2. For each changed submodule, check its branch, its uncommitted and
+   untracked changes, and the commit it is on:
+
+   ```sh
+   git -C repos/<name> status --branch --untracked-files=all
+   git -C repos/<name> log --oneline --decorate -1
+   ```
+
+3. If the submodule has work that you want to keep, commit it on a branch
+   and push it, or stash it. A branch keeps its commits when the
+   submodule is detached, but a detached `HEAD` with new commits does not.
+   Leave a submodule on its branch if you are still working there; the
+   [existing scenario](integration.md#existing-scenario) then reports it
+   while it is not at its pin, which is expected.
+4. Move only the submodules you checked, by path:
+
+   ```sh
+   git submodule update -- repos/<name>
+   ```
+
+5. Confirm with `git submodule status` that each submodule you moved is
+   at its pin, without `+`.
+
+A submodule that the pull added is initialized with
+`git submodule update --init -- repos/<name>`. A removed submodule stays
+on disk until you delete it.
 
 ## Open the editor workspace
 
@@ -226,7 +288,10 @@ roots still work, so the file is usable with only the host checked out.
 ## Make a change
 
 1. Create a branch from the current `main` as described in the
-   [contribution guidelines].
+   [contribution guidelines]. Work on the Git submodule migration of
+   [#111] branches from `develop` instead and targets it with the pull
+   request until the migration is merged into `main`; see
+   [temporary develop branch](governance.md#temporary-develop-branch).
 2. Follow the [formatting and line endings](layout.md#formatting-and-line-endings)
    settings. An editor with [EditorConfig](https://editorconfig.org/)
    support applies most of them.
@@ -267,3 +332,4 @@ community files that replace them.
 [security policy]: https://github.com/OpenTLV/opentlv-workspace/security/policy
 [Using Python on Windows]: https://docs.python.org/3/using/windows.html
 [about Execution Policies]: https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_execution_policies
+[#111]: https://github.com/OpenTLV/opentlv-workspace/issues/111

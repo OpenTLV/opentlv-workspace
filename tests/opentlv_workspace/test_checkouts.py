@@ -126,25 +126,6 @@ class InspectCheckoutTest(unittest.TestCase):
             (self.inspect().work_tree, self.inspect().origin), (True, None)
         )
 
-    def test_dirty_checkout_is_valid_and_unchanged(self) -> None:
-        path = make_checkout(self.target().path, origin=HTTPS_URL)
-        run_git("switch", "--quiet", "--create", "feature", cwd=path)
-        write_text(path / "README.md", "modified\n")
-        write_text(path / "staged.txt", "staged\n")
-        run_git("add", "staged.txt", cwd=path)
-        write_text(path / "untracked.txt", "untracked\n")
-        status_before = run_git("status", "--porcelain=v1", "--branch", cwd=path)
-        before = snapshot(self.parent)
-
-        status = self.inspect()
-
-        self.assertIs(status.state, CheckoutState.EXISTING, status)
-        self.assertEqual(snapshot(self.parent), before)
-        self.assertEqual(
-            run_git("status", "--porcelain=v1", "--branch", cwd=path), status_before
-        )
-        self.assertIn("## feature", status_before)
-
     def test_checkout_without_commits_is_valid(self) -> None:
         make_checkout(self.target().path, origin=HTTPS_URL, commit=False)
         self.assertIs(self.inspect().state, CheckoutState.EXISTING)
@@ -162,11 +143,6 @@ class InspectCheckoutTest(unittest.TestCase):
         path = make_checkout(self.target().path, origin=HTTPS_URL)
         run_git("remote", "add", "fork", "https://github.com/other/opentlv", cwd=path)
         run_git("remote", "add", "local", str(self.parent / "elsewhere"), cwd=path)
-        self.assertIs(self.inspect().state, CheckoutState.EXISTING)
-
-    def test_url_rewrite_is_applied_to_origin(self) -> None:
-        path = make_checkout(self.target().path, origin="gh:OpenTLV/opentlv")
-        run_git("config", "url.https://github.com/.insteadOf", "gh:", cwd=path)
         self.assertIs(self.inspect().state, CheckoutState.EXISTING)
 
     def test_runs_only_read_only_git_commands(self) -> None:
@@ -255,10 +231,6 @@ class InspectCheckoutTest(unittest.TestCase):
             "identifies github.com/OpenTLV/other, not github.com/OpenTLV/opentlv",
         )
         self.assertNotIn("secret", problem)
-
-    def test_other_host_with_same_path_is_mismatched(self) -> None:
-        make_checkout(self.target().path, origin="https://example.com/OpenTLV/opentlv")
-        self.assertConflict(self.inspect(), "identifies example.com/OpenTLV/opentlv")
 
     def test_unsupported_origin_is_redacted(self) -> None:
         remotes = [

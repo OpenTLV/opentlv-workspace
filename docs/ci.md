@@ -38,7 +38,9 @@ permissions, and concurrency rules as for `main`. Full integration and
 Release are unchanged, and Release still publishes only from `main`.
 
 The `develop` triggers are temporary. After the migration merges into
-`main`, a cleanup pull request removes them before the 0.2.0 release.
+`main`, a cleanup pull request removes them before the 0.2.0 release. The
+[governance record](governance.md#temporary-develop-branch) describes the
+branch protection and the whole procedure.
 
 ### PR quality
 

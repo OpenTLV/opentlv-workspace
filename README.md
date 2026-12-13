@@ -40,8 +40,12 @@ cd opentlv-workspace
 git submodule update --init
 ```
 
-The [development guide](docs/development.md#set-up-the-submodules)
-explains how to use SSH and how to work inside a submodule. The
+The source archives of a GitHub Release, and other archives that
+GitHub generates, contain only this repository and none of the submodule
+content, so clone the repository instead of downloading an archive. The
+[development guide](docs/development.md#set-up-the-submodules)
+explains how to use SSH, how to work inside a submodule, and how to move
+the submodules to new pins without losing local work. The
 [repository layout and Python support](docs/layout.md) document defines
 where workspace files belong, who owns `.gitmodules` and each submodule,
 which Python versions are supported, and which dependencies the scripts and

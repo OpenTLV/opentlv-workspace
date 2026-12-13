@@ -81,3 +81,11 @@ Update scripts, aliases, and CI configuration that call the 0.1 commands:
   use the remote scenario.
 - Tools that read the 0.2 reports reject reports of schema version `1`.
   Verify 0.1 evidence with the tools of the `v0.1.0` tag.
+- Automation that downloads a source archive of the repository gets no
+  submodule content; see
+  [verify the public source ZIP](release-verification.md#verify-the-public-source-zip).
+  Clone the repository and initialize the submodules instead.
+- Do not add `git submodule update` or `--recurse-submodules` to
+  automation that runs in a development workspace. They move initialized
+  submodules to their pins and detach the branches you work on; see
+  [synchronize the pins](development.md#synchronize-the-pins).
