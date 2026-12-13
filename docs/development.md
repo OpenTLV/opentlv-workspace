@@ -119,13 +119,17 @@ its configuration. Before opening a pull request, also run
 whitespace errors that the change introduces.
 
 On a pull request, the `PR` workflow runs the same pre-commit checks, and
-the `Tests` workflow runs the layout check and the tests on Windows,
-Linux, and macOS with every supported Python version. The same matrix
-checks each push to `main` and to the
+the `Tests` workflow runs the layout check and the tests on Linux with
+CPython 3.11 only. The same job checks each push to `main` and to the
 [temporary `develop` branch](ci.md#temporary-develop-branch), and can be
 run on demand.
-See [continuous integration](ci.md). Record the checks you ran locally and
-their results in the pull request, separately from the CI results.
+See [continuous integration](ci.md). CI does not run the tests on Windows,
+macOS, or newer Python releases, so a change to platform-specific code,
+such as Git discovery, checkout inspection, or path handling, needs a local
+run on each platform it affects; see
+[tested platforms and Python releases](testing.md#tested-platforms-and-python-releases).
+Record the checks you ran locally and their results, with the platform and
+Python version, in the pull request, separately from the CI results.
 
 ## Set up the submodules
 

@@ -48,7 +48,7 @@ python -m unittest discover --start-directory tests --top-level-directory . -k r
 ```
 
 To run the suite and also check the skips, as the hosted
-[test matrix](ci.md#test-matrix) does, run:
+[`tests` job](ci.md#regression-tests) does, run:
 
 ```sh
 python scripts/run_tests.py
@@ -220,7 +220,7 @@ would:
 | Area | Required coverage | Tests |
 | --- | --- | --- |
 | Submodule layout and pins | A valid `.gitmodules` with its Gitlinks is accepted from the index and from a commit. An unknown section or key, a missing, repeated, or wrong `ignore`, a path outside `repos/` or not equal to the name, a non-canonical URL, the host repository, a duplicate, an unsorted entry, a missing or extra Gitlink, a merge conflict, and an invalid revision are rejected with a diagnostic. A local `ignore` setting and the work tree change nothing. | `test_submodules.py` and `test_consistency.py`. `test_check_layout.py` runs the script on the index and on a commit, and `test_check_integration.py` with an invalid `.gitmodules`. |
-| Checkout selection | The existing scenario and the isolated remote checkout scenario each resolve exactly the managed repositories that `HEAD` pins, never the index. The existing scenario reports an uninitialized or deinitialized submodule and never initializes one. | `test_selection.py`. `test_check_integration.py` checks that both scenarios report the same evidence for the same pins, and `test_workspace_end_to_end.py` that full integration names every uninitialized submodule and initializes none. |
+| Checkout selection | The existing scenario and the isolated remote checkout scenario each resolve exactly the managed repositories that `HEAD` pins, never the index. The existing scenario reports an uninitialized or missing submodule and never initializes one. | `test_selection.py`. `test_check_integration.py` checks that both scenarios report the same evidence for the same pins, and `test_workspace_end_to_end.py` that full integration names every uninitialized submodule and initializes none. |
 | Verification | A checkout with the wrong `origin`, uncommitted changes, or a revision other than the pinned one fails, and the failure names the repository and the reason. | `test_verification.py`, also for hidden changes and failing Git commands, and `test_check_integration.py`. |
 | Non-destructive behavior | A snapshot before and after shows that no submodule checkout or remote was changed, including on failure, and that no hook or file system monitor from the configuration ran. | `test_selection.py`, `test_verification.py`, `test_provenance.py`, and `test_check_integration.py`. |
 | Cleanup | The remote scenario removes its temporary directory after success and failure, including read-only files and links, and names the directory if it cannot be removed. | `test_selection.py`. `test_check_integration.py` points the system temporary directory of the script into the test directory and checks that it is empty after every run. |
@@ -341,14 +341,33 @@ suite does not exercise:
 
 ## Hosted CI
 
-The `Tests` workflow runs this suite with `scripts/run_tests.py` on hosted
-Windows, Linux, and macOS runners with every supported CPython release, and
+The `Tests` workflow runs this suite with `scripts/run_tests.py` on a
+hosted Ubuntu 24.04 runner with CPython 3.11, the supported minimum, and
 fails on an unexpected skip. It runs for pull requests to `main`, pushes to
 `main`, and on demand, and for pull requests to and pushes to the
-[temporary `develop` branch](ci.md#temporary-develop-branch). See the [test matrix](ci.md#test-matrix) for the
-commands and [required checks](governance.md#required-checks) for the merge
-gate. Pull requests record their local commands and results separately from
-hosted CI results.
+[temporary `develop` branch](ci.md#temporary-develop-branch). See
+[regression tests](ci.md#regression-tests) for the commands and
+[required checks](governance.md#required-checks) for the merge gate. Pull
+requests record their local commands and results separately from hosted
+CI results.
+
+### Tested platforms and Python releases
+
+Routine CI is a Linux regression check, not a cross-platform one. Each kind
+of run covers this:
+
+| Run | Platforms | CPython | What it shows |
+| --- | --- | --- | --- |
+| `tests` job, on every pull request and push | Ubuntu 24.04 x86-64 | 3.11 | The whole suite passes, with only the Linux [expected skips](#expected-skips) |
+| [Full integration](ci.md#full-integration), on demand and for each release | Ubuntu 24.04 and Windows Server 2022 x86-64, macOS 15 arm64 | 3.11 | The scripts verify and report the real pins on each platform, and Core builds on Linux and Windows. The suite does not run |
+| Local runs, recorded in the [validation record](#local-runs) | Whatever the contributor runs | Whatever the contributor runs | The suite passes there, including the tests that run only on that platform |
+
+The suite still contains the tests for Windows and macOS behavior listed in
+[platform assumptions](#platform-assumptions). In CI they either do not
+apply or are skipped on Linux, so they run only in local runs on those
+platforms. The same holds for CPython 3.12 and newer. A pull request that
+changes Git discovery, checkout inspection, path handling, or another
+platform-specific part records a local run on each affected platform.
 
 ## Prerequisites
 
@@ -363,7 +382,10 @@ hosted CI results.
 
 ## Platform assumptions
 
-The tests and the code under test handle these platform differences:
+The tests and the code under test handle these platform differences. CI
+runs the suite on Linux only, so the Windows and macOS rows are tested only
+in local runs on those platforms; see
+[tested platforms and Python releases](#tested-platforms-and-python-releases).
 
 | Area | Behavior | Where it is tested |
 | --- | --- | --- |
@@ -406,10 +428,12 @@ run reports two.
 ### Local runs
 
 Each run used `python scripts/run_tests.py --python <version>`, offline,
-from a checkout that contains this document. The suite has 516 tests.
+from a checkout that contains this document. The suite has 509 tests.
 
 | Date | Platform | Python | Git | Result |
 | --- | --- | --- | --- | --- |
+| 2026-12-13 | Windows 10 22H2 (10.0.19045), x86-64, NTFS | CPython 3.11.9 | 2.56.1.windows.2 | 504 passed, 5 skipped as expected |
+| 2026-12-13 | Ubuntu 26.04.1 LTS on WSL 2, x86-64, tmpfs temporary directory | CPython 3.14.4 | 2.53.0 | 507 passed, 2 skipped as expected |
 | 2026-12-13 | Windows 10 22H2 (10.0.19045), x86-64, NTFS | CPython 3.15.2 | 2.56.1.windows.2 | 511 passed, 5 skipped as expected |
 | 2026-12-13 | Ubuntu 26.04.1 LTS on WSL 2, x86-64, tmpfs temporary directory | CPython 3.14.4 | 2.53.0 | 514 passed, 2 skipped as expected |
 | 2026-12-09 | Windows 10 22H2 (10.0.19045), x86-64, NTFS | CPython 3.11.9 | 2.56.1.windows.1 | 614 passed, 5 skipped as expected |
@@ -437,7 +461,10 @@ from a checkout that contains this document. The suite has 516 tests.
 The Windows runs had no symbolic link privilege, so the symbolic link
 tests ran only on Linux. On Linux the checkout was on the Windows drive and
 the test fixtures in the Linux temporary directory `/tmp`, a tmpfs. The
-rows of 2026-12-13 record the current suite, run without `--python`. Of
+first two rows of 2026-12-13 record the current suite; the Linux row was
+run without `--python`, from a checkout on the Linux file system. The other rows of 2026-12-13 record the earlier
+suite of 516 tests, run without `--python`; on the same Linux system it
+took about 68 seconds before and after the change to 509 tests. Of
 the rows of 2026-12-09, the first three record the earlier suite of 619
 tests, the fourth to sixth the suite of 590 tests, and the last two the
 suite of 554 tests, the
@@ -446,30 +473,25 @@ row of 2026-12-08 records the earlier suite of 564 tests, the rows of
 377 tests, and the rows of 2026-12-03 the suite of 215 tests; CPython 3.11
 was no longer installed on the Linux system on 2026-12-04.
 
-### Hosted matrix
+### Hosted runs
 
-The [test matrix](ci.md#test-matrix) runs every supported combination of
-operating system and CPython release on each pull request and each push to
-`main`. Its job logs record the exact platform, Python, and Git versions
-and every skip. Record here the first run after the matrix changes, and any
-combination that cannot run, with its follow-up issue.
+The [`tests` job](ci.md#regression-tests) runs the suite on Ubuntu 24.04
+with CPython 3.11 on each pull request and each push to `main` or
+`develop`. Its log records the exact platform, Python, and Git versions and
+every skip. Record here the first run after the job changes.
 
 | Date | Run | Commit | Tests | Result |
 | --- | --- | --- | --- | --- |
-| 2026-12-04 | [Tests #47322357276] | `d13588d`, push to `main` | 362 | All 15 combinations and the aggregate `tests` check passed on the first attempt |
+| 2026-12-13 | [Tests #49169601309] | `2370549`, pull request #125 | 509 | First run of the single `tests` job: 1 job, passed on the first attempt in 40 seconds |
+| 2026-12-13 | [Tests #49127600065] | `ca3d357`, push to `develop` | 516 | Last run of the former matrix: all 15 combinations and the aggregate `tests` check passed on the second attempt. In the first attempt, two `macos-15` jobs were cancelled without steps because no runner acquired them; see [runner capacity](ci.md#runner-capacity) |
+| 2026-12-04 | [Tests #47322357276] | `d13588d`, push to `main` | 362 | Former matrix: all 15 combinations and the aggregate `tests` check passed on the first attempt |
 
-The run covers `windows-2025`, `ubuntu-24.04`, and `macos-15` with CPython
-3.11, 3.12, 3.13, 3.14, and 3.15. `scripts/run_tests.py` fails on an
-unexpected skip, so every combination skipped only tests listed in
-[expected skips](#expected-skips).
-
-On 2026-12-03, several runs failed the aggregate `tests` check although no
-test failed: some `macos-15` jobs were cancelled after the 15-minute job
-time limit because no hosted runner acquired them. GitHub annotated them
-with *The job was not acquired by Runner of type hosted even after multiple
-attempts* and a notice about limited capacity for macOS arm64 runners.
-Such a job has no steps and no log. Re-run the failed jobs; see
-[runner capacity](ci.md#runner-capacity).
+The former matrix ran `windows-2025`, `ubuntu-24.04`, and `macos-15` with
+CPython 3.11, 3.12, 3.13, 3.14, and 3.15. Its last run, at `ca3d357`, shows
+that the suite of 516 tests passed on every combination. The pull request
+run of the same changes, [Tests #49126546823] at `83245fa`, also passed all
+15 combinations. The suite of 509 tests has not run on Windows Server,
+macOS, or CPython 3.12 to 3.15 in CI.
 
 ### Not yet verified
 
@@ -479,14 +501,18 @@ above, but they are not validated:
 
 | Combination | Gap | Follow-up |
 | --- | --- | --- |
-| Windows with the symbolic link privilege | Symbolic link tests were skipped locally on Windows; junctions were tested. The `windows-2025` jobs passed, but whether they could create symbolic links is printed only in their logs, as `Symbolic links: allowed` or `not allowed`, which have not been reviewed | Review the log of a `windows-2025` job of the [hosted matrix](#hosted-matrix) |
+| Windows with the symbolic link privilege | Symbolic link tests were skipped locally on Windows; junctions were tested. Hosted CI no longer runs the suite on Windows | Run the suite locally on Windows with Developer Mode enabled and record it in [local runs](#local-runs) |
+| macOS after the change to 509 tests | The suite last ran on macOS in the former matrix, at `ca3d357` with 516 tests on 2026-12-13. macOS now gets only Full integration | Run the suite locally on macOS and record it in [local runs](#local-runs) |
 
-Remove a gap once the [hosted matrix](#hosted-matrix) records a passing
-run for it. Record a new local row when the suite is run on a platform or
-Python version that the matrix does not cover.
+Remove a gap once a passing run is recorded for it. Record a new local row
+when the suite is run on a platform or Python version that the `tests` job
+does not cover.
 
 [Developer Mode]: https://learn.microsoft.com/windows/apps/get-started/enable-your-device-for-development
 [Tests #47322357276]: https://github.com/OpenTLV/opentlv-workspace/actions/runs/47322357276
+[Tests #49126546823]: https://github.com/OpenTLV/opentlv-workspace/actions/runs/49126546823
+[Tests #49127600065]: https://github.com/OpenTLV/opentlv-workspace/actions/runs/49127600065
+[Tests #49169601309]: https://github.com/OpenTLV/opentlv-workspace/actions/runs/49169601309
 [#9]: https://github.com/OpenTLV/opentlv-workspace/issues/9
 [#10]: https://github.com/OpenTLV/opentlv-workspace/issues/10
 [#96]: https://github.com/OpenTLV/opentlv-workspace/issues/96

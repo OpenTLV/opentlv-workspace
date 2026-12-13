@@ -455,13 +455,19 @@ class PinnedWorkspace:
         )
         commit_all(self.host, "Change the pins")
 
-    def init_submodules(self) -> dict[str, Path]:
-        """Initialize every submodule at its Gitlink, as a contributor does.
+    def init_submodules(self, *names: str) -> dict[str, Path]:
+        """Initialize submodules at their Gitlinks, as a contributor does.
 
-        The canonical HTTPS URLs reach the fixture remotes over SSH through
-        an ``insteadOf`` rewrite, as a contributor who uses SSH sets it up.
-        The rewrite applies to this command only, so HTTPS stays unserved.
+        Only the repositories in ``names`` are initialized, or every one
+        without ``names``; the others keep the empty directory that Git
+        leaves for an uninitialized submodule. The canonical HTTPS URLs
+        reach the fixture remotes over SSH through an ``insteadOf`` rewrite,
+        as a contributor who uses SSH sets it up. The rewrite applies to
+        this command only, so HTTPS stays unserved. Return the checkout
+        path of every repository, initialized or not.
         """
+        paths = {item["name"]: self.repos / item["directory"] for item in self.entries}
+        selected = [paths[name].relative_to(self.host).as_posix() for name in names]
         run_git(
             "-c",
             "url.git@github.com:.insteadOf=https://github.com/",
@@ -470,9 +476,11 @@ class PinnedWorkspace:
             "update",
             "--init",
             "--checkout",
+            "--",
+            *selected,
             cwd=self.host,
         )
-        return {item["name"]: self.repos / item["directory"] for item in self.entries}
+        return paths
 
 
 def make_pinned_workspace(

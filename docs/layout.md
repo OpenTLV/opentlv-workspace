@@ -353,11 +353,20 @@ the same minimum version, and either minimum can be raised independently.
 | Contributor | Running the workspace tests and quality tools | CPython 3.11 | Pinned contributor tools for the quality checks, installed only into a virtual environment. The tests use only the standard library |
 
 Supported versions are every CPython feature release from the minimum up to
-the newest stable release. Pre-release versions and other Python
-implementations are not supported. Configuration that targets a Python
-version, such as linter and type checker settings, uses the runtime minimum.
-Scripts may use standard library modules that are available in the minimum
-version.
+the newest stable release: a problem on any of them is a bug. Pre-release
+versions and other Python implementations are not supported. Configuration
+that targets a Python version, such as linter and type checker settings,
+uses the runtime minimum. Scripts may use standard library modules that are
+available in the minimum version.
+
+Supported is not the same as tested. CI runs the workspace tests only with
+CPython 3.11 on Linux, and Full integration only with CPython 3.11; newer
+releases are tested only in local runs. Because the scripts are written for
+the minimum and use only the standard library, a newer release can break
+them only by changing or removing something they use. Such a break is
+found by a local run or reported by a user, not by CI.
+[Tested platforms and Python releases](testing.md#tested-platforms-and-python-releases)
+lists what each kind of run covers.
 
 ### Basis for the minimum
 
@@ -391,8 +400,9 @@ several of them.
 
 Raise a minimum in a dedicated pull request when the current minimum
 reaches end of life, or when a pinned contributor tool drops it. Update this
-document, the configuration that targets the minimum, and the CI test
-matrix. Record the change in the changelog.
+document, the configuration that targets the minimum, and the CPython
+version of every workflow, including the `tests` job. Record the change in
+the changelog.
 
 ## Clean checkout setup
 

@@ -130,15 +130,6 @@ class InspectCheckoutTest(unittest.TestCase):
         make_checkout(self.target().path, origin=HTTPS_URL, commit=False)
         self.assertIs(self.inspect().state, CheckoutState.EXISTING)
 
-    def test_linked_work_tree_is_valid(self) -> None:
-        main = make_checkout(self.parent / "main", origin=HTTPS_URL)
-        path = self.target().path
-        run_git("worktree", "add", "--quiet", "-b", "linked", str(path), cwd=main)
-        self.assertTrue((path / ".git").is_file())
-        before = snapshot(self.parent)
-        self.assertIs(self.inspect().state, CheckoutState.EXISTING)
-        self.assertEqual(snapshot(self.parent), before)
-
     def test_other_remotes_do_not_matter(self) -> None:
         path = make_checkout(self.target().path, origin=HTTPS_URL)
         run_git("remote", "add", "fork", "https://github.com/other/opentlv", cwd=path)

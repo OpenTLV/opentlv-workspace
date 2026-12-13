@@ -1415,9 +1415,12 @@ version of it is a change of the rules in this section.
 ## Platform limitations
 
 Pinned integration uses only Git and the Python standard library and runs
-on Windows, Linux, and macOS. The [test matrix](ci.md#test-matrix) verifies
-it there with fixture repositories, within the
-[limits of the offline tests](testing.md#limits-of-the-offline-tests).
+on Windows, Linux, and macOS. The [Full integration workflow](ci.md#full-integration)
+runs it with the real pins on each of them. The workspace tests verify it
+with fixture repositories, within the
+[limits of the offline tests](testing.md#limits-of-the-offline-tests), in
+CI on Linux only and in local runs on Windows and macOS; see
+[tested platforms and Python releases](testing.md#tested-platforms-and-python-releases).
 The [Core smoke](#core-smoke) also needs CMake and compilers, and has been
 run only on the configurations in its
 [validation record](#platforms-and-validation). These limitations apply:
