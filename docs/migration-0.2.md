@@ -41,7 +41,8 @@ These steps keep every sibling checkout until you decide to remove it.
 
 1. Push or otherwise save any work in the sibling checkouts that you want to
    keep. The workspace no longer reads them.
-2. Update the host checkout to 0.2, for example with `git pull` on `main`,
+2. Update the host checkout to 0.2, for example with
+   `git pull --no-recurse-submodules` on `main`,
    or clone it again as described in
    [set up a clean checkout](development.md#set-up-a-clean-checkout).
 3. Initialize the submodules from the host checkout. To clone over SSH,

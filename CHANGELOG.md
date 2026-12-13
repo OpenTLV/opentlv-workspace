@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Consolidated the workspace tests from 541 to 516 by removing cases that repeated a failure already tested at a lower level or only showed Git's own behavior, and documented which Git behavior the suite tests; the safety and evidence checks keep their coverage. (#116)
 - Documented that GitHub-generated source archives of a release contain only the host repository and no submodule content; clone the tag and run `git submodule update --init` to get the pinned repositories. (#116)
-- Documented how to move initialized submodules to new pins after a pull without detaching a development branch, that only a fresh clone runs `git submodule update --init` without paths, and that no Workspace tool updates a submodule. (#116)
+- Documented how to move initialized submodules to new pins after a pull without detaching a development branch, that only a fresh clone runs `git submodule update` without paths, how to clone a later submodule over SSH or restore SSH URLs without moving the others, and that no Workspace tool updates a submodule. (#116)
 - Documented the temporary `develop` branch of the 0.2 migration and that releases are published only from `main`. (#116)
 - Changed the version of the provenance, Core smoke, aggregated report, and release snapshot formats to 2, which name the existing scenario `existing`; tools reject version 1 evidence. (#114)
 - Renamed the `sibling` checkout scenario to `existing`, which verifies the initialized submodules and never initializes or changes one, including the `core-smoke` input of the Full integration workflow and the `full-existing` release job. (#114)
