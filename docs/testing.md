@@ -482,12 +482,16 @@ every skip. Record here the first run after the job changes.
 
 | Date | Run | Commit | Tests | Result |
 | --- | --- | --- | --- | --- |
+| 2026-12-13 | [Tests #49169601309] | `2370549`, pull request #125 | 509 | First run of the single `tests` job: 1 job, passed on the first attempt in 40 seconds |
+| 2026-12-13 | [Tests #49127600065] | `ca3d357`, push to `develop` | 516 | Last run of the former matrix: all 15 combinations and the aggregate `tests` check passed on the second attempt. In the first attempt, two `macos-15` jobs were cancelled without steps because no runner acquired them; see [runner capacity](ci.md#runner-capacity) |
 | 2026-12-04 | [Tests #47322357276] | `d13588d`, push to `main` | 362 | Former matrix: all 15 combinations and the aggregate `tests` check passed on the first attempt |
 
-The 2026-12-04 run is the last record of the former matrix, which ran
-`windows-2025`, `ubuntu-24.04`, and `macos-15` with CPython 3.11, 3.12,
-3.13, 3.14, and 3.15. It shows that the suite of that day passed there; it
-says nothing about later changes on Windows, macOS, or newer releases.
+The former matrix ran `windows-2025`, `ubuntu-24.04`, and `macos-15` with
+CPython 3.11, 3.12, 3.13, 3.14, and 3.15. Its last run, at `ca3d357`, shows
+that the suite of 516 tests passed on every combination. The pull request
+run of the same changes, [Tests #49126546823] at `83245fa`, also passed all
+15 combinations. The suite of 509 tests has not run on Windows Server,
+macOS, or CPython 3.12 to 3.15 in CI.
 
 ### Not yet verified
 
@@ -498,7 +502,7 @@ above, but they are not validated:
 | Combination | Gap | Follow-up |
 | --- | --- | --- |
 | Windows with the symbolic link privilege | Symbolic link tests were skipped locally on Windows; junctions were tested. Hosted CI no longer runs the suite on Windows | Run the suite locally on Windows with Developer Mode enabled and record it in [local runs](#local-runs) |
-| macOS since 2026-12-04 | The suite has not run on macOS since the former matrix; macOS gets only Full integration | Run the suite locally on macOS and record it in [local runs](#local-runs) |
+| macOS after the change to 509 tests | The suite last ran on macOS in the former matrix, at `ca3d357` with 516 tests on 2026-12-13. macOS now gets only Full integration | Run the suite locally on macOS and record it in [local runs](#local-runs) |
 
 Remove a gap once a passing run is recorded for it. Record a new local row
 when the suite is run on a platform or Python version that the `tests` job
@@ -506,6 +510,9 @@ does not cover.
 
 [Developer Mode]: https://learn.microsoft.com/windows/apps/get-started/enable-your-device-for-development
 [Tests #47322357276]: https://github.com/OpenTLV/opentlv-workspace/actions/runs/47322357276
+[Tests #49126546823]: https://github.com/OpenTLV/opentlv-workspace/actions/runs/49126546823
+[Tests #49127600065]: https://github.com/OpenTLV/opentlv-workspace/actions/runs/49127600065
+[Tests #49169601309]: https://github.com/OpenTLV/opentlv-workspace/actions/runs/49169601309
 [#9]: https://github.com/OpenTLV/opentlv-workspace/issues/9
 [#10]: https://github.com/OpenTLV/opentlv-workspace/issues/10
 [#96]: https://github.com/OpenTLV/opentlv-workspace/issues/96
