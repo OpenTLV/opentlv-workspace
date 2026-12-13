@@ -269,14 +269,29 @@ fails.
 | `1` | A check failed, the plan could not be resolved, the temporary directory could not be created or removed, or the report could not be written. |
 | `2` | Usage error. Nothing is checked and no report is written. |
 
-To reproduce a run, check out the workspace revision that its report
-records, bring the submodules to the pinned commits or use the remote
-scenario, and run the same command:
+To reproduce a run, use a separate, fresh clone at the workspace revision
+that its report records, so that no development checkout or submodule is
+switched or moved:
 
 ```sh
+git clone https://github.com/OpenTLV/opentlv-workspace.git opentlv-check
+cd opentlv-check
 git switch --detach <workspace revision>
-git submodule update --init
-python scripts/check_integration.py <scenario>
+```
+
+The remote scenario checks out the pinned commits itself and needs no
+initialized submodules:
+
+```sh
+python scripts/check_integration.py remote
+```
+
+The existing scenario verifies the initialized submodules, so initialize
+them in that clone first:
+
+```sh
+git -c protocol.file.allow=never submodule update --init --checkout
+python scripts/check_integration.py existing
 ```
 
 ### Report format
