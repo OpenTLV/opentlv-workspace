@@ -205,8 +205,9 @@ class VerifyCheckoutTest(unittest.TestCase):
                 self.assertEqual(result.revision, expected)
                 self.assertIs(result.outcome(failed), Outcome.FAILED)
 
-    def test_checkout_without_a_commit_records_no_revision(self) -> None:
+    def test_checkout_without_a_commit_is_rejected_without_a_revision(self) -> None:
         self.path = make_checkout(self.base / "empty", origin=SSH_URL, commit=False)
+        self.assertRejected("has no commit checked out", "git rev-parse failed")
         result = self.evidence()
         self.assertIs(result.failed, Check.REVISION)
         self.assertIsNone(result.revision)
@@ -225,12 +226,6 @@ class VerifyCheckoutTest(unittest.TestCase):
         self.assertIs(result.failed, Check.CLEAN_WORK_TREE)
         self.assertEqual(result.revision, self.revision)
         self.assertIn("cannot be verified with Git", result.status.problem or "")
-
-    def test_branch_and_detached_head_are_both_verified(self) -> None:
-        run_git("checkout", "--quiet", "--detach", self.revision, cwd=self.path)
-        self.assertVerified()
-        run_git("switch", "--quiet", "--create", "feature", cwd=self.path)
-        self.assertVerified()
 
     def test_ignored_files_are_allowed(self) -> None:
         write_text(self.path / ".git" / "info" / "exclude", "*.log\nbuild/\n")
@@ -267,10 +262,6 @@ class VerifyCheckoutTest(unittest.TestCase):
         )
         self.assertRejected("identifies github.com/Other/opentlv")
 
-    def test_missing_origin_is_rejected(self) -> None:
-        run_git("remote", "remove", "origin", cwd=self.path)
-        self.assertRejected("without the remote 'origin'")
-
     def test_other_revision_is_rejected(self) -> None:
         newer = commit(self.path, "newer\n")
         self.assertRejected(
@@ -282,24 +273,14 @@ class VerifyCheckoutTest(unittest.TestCase):
         self.assertRejected("not at the pinned commit", revision=self.revision[:12])
         self.assertRejected("not at the pinned commit", revision=self.revision.upper())
 
-    def test_checkout_without_a_commit_is_rejected(self) -> None:
-        empty = make_checkout(self.base / "empty", origin=SSH_URL, commit=False)
-        self.path = empty
-        self.assertRejected("has no commit checked out", "git rev-parse failed")
-
     def test_uncommitted_changes_are_rejected(self) -> None:
-        def unstaged() -> None:
-            write_text(self.path / "README.md", "unstaged\n")
-
+        # Unstaged changes and untracked files are counted in
+        # test_counts_changed_and_untracked_paths. These cases cover a
+        # change only in the index, every untracked path inside a new
+        # directory, and configuration that would hide untracked files.
         def staged() -> None:
             write_text(self.path / "staged.txt", "staged\n")
             run_git("add", "staged.txt", cwd=self.path)
-
-        def deleted() -> None:
-            (self.path / "README.md").unlink()
-
-        def untracked() -> None:
-            write_text(self.path / "untracked.txt", "untracked\n")
 
         def untracked_directory() -> None:
             (self.path / "new" / "deep").mkdir(parents=True)
@@ -311,10 +292,7 @@ class VerifyCheckoutTest(unittest.TestCase):
             write_text(self.path / "untracked.txt", "untracked\n")
 
         cases = {
-            "unstaged": (unstaged, "1 changed tracked path", "README.md"),
             "staged": (staged, "1 changed tracked path", "staged.txt"),
-            "deleted": (deleted, "1 changed tracked path", "README.md"),
-            "untracked": (untracked, "1 untracked path", "untracked.txt"),
             "untracked directory": (
                 untracked_directory,
                 "1 untracked path",

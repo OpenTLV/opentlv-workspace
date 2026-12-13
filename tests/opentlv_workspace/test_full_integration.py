@@ -907,9 +907,7 @@ class ReadPinsTest(unittest.TestCase):
     def test_returns_the_pins_of_head_in_gitmodules_order(self) -> None:
         commit_all(self.root, "Add fixture workspace")
         self.assertEqual(read_pins(self.root, SYSTEM_GIT), (PINS, []))
-
-    def test_staged_changes_do_not_change_the_pins(self) -> None:
-        commit_all(self.root, "Add fixture workspace")
+        # A staged Gitlink change does not change the pins.
         run_git(
             "update-index",
             "--cacheinfo",

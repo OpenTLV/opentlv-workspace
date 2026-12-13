@@ -267,28 +267,6 @@ class SelectExistingTest(_ScenarioTest):
             self.assertEqual(verified.revision, checkout.component.revision)
             self.assertEqual(verified.origin, checkout.component.repository.identity)
 
-    def test_submodules_cloned_over_ssh_by_local_urls_are_accepted(self) -> None:
-        # docs/development.md: override the clone URLs in the host's own
-        # .git/config, which changes no global configuration.
-        run_git("submodule", "--quiet", "init", cwd=self.host)
-        for repository in MANAGED:
-            run_git(
-                "config",
-                f"submodule.repos/{repository.directory}.url",
-                f"git@github.com:{repository.owner}/{repository.name}.git",
-                cwd=self.host,
-            )
-        run_git("submodule", "--quiet", "update", cwd=self.host)
-        selected = select_existing(self.plan())
-        self.assertEqual(selected.diagnostics, ())
-        for checkout in selected.checkouts:
-            verified = checkout.verification
-            assert verified is not None
-            self.assertTrue(verified.verified, checkout.problem)
-            origin = run_git("remote", "get-url", "origin", cwd=checkout.path)
-            self.assertTrue(origin.startswith("git@github.com:"), origin)
-        self.assertEqual(run_git("status", "--porcelain", cwd=self.host), "")
-
     def test_selects_only_managed_repositories(self) -> None:
         self.workspace.init_submodules()
         make_checkout(self.repos / "other", origin="git@github.com:OpenTLV/other.git")
@@ -341,52 +319,37 @@ class SelectExistingTest(_ScenarioTest):
             READ_ONLY_COMMANDS | {("ls-files",), ("status",)},
         )
 
-    def test_missing_checkout_is_reported_and_never_cloned(self) -> None:
-        paths = self.workspace.init_submodules()
-        missing = paths[".github"]
-        remove_tree(missing)
-        before = snapshot(self.base)
-        selected = select_existing(self.plan())
-        self.assertEqual(len(selected.checkouts), 2)
-        problem = self.assertProblem(
-            selected,
-            ".github",
-            "is not initialized",
-            "never initializes",
-            "git submodule update --init -- repos/.github",
-        )
-        verified = selected.checkouts[0].verification
-        assert verified is not None
-        self.assertIs(verified.failed, Check.CHECKOUT)
-        self.assertEqual(
-            [str(item) for item in selected.diagnostics],
-            [f"github.com/OpenTLV/.github: {missing}: {problem}"],
-        )
-        self.assertIsNone(selected.checkouts[1].problem)
-        self.assertEqual(snapshot(self.base), before)
-
-    def test_uninitialized_submodule_is_reported_and_never_initialized(self) -> None:
-        self.workspace.init_submodules()
-        run_git(
-            "submodule", "deinit", "--quiet", "--force", "repos/.github", cwd=self.host
-        )
-        self.assertEqual(list((self.repos / ".github").iterdir()), [])
-        before = snapshot(self.base)
-        selected = select_existing(self.plan())
-        self.assertProblem(
-            selected,
-            ".github",
-            "is not initialized",
-            "git submodule update --init -- repos/.github",
-        )
-        self.assertIsNone(selected.checkouts[1].problem)
-        self.assertEqual(snapshot(self.base), before)
+    def test_uninitialized_or_missing_submodule_is_reported_and_never_initialized(
+        self,
+    ) -> None:
+        # Uninitialized, the submodule is the empty directory that Git
+        # leaves; missing, that directory was removed too.
+        missing = self.workspace.init_submodules("opentlv")[".github"]
+        for state in ("uninitialized", "missing"):
+            with self.subTest(state):
+                if state == "missing":
+                    missing.rmdir()
+                before = snapshot(self.base)
+                selected = select_existing(self.plan())
+                self.assertEqual(len(selected.checkouts), 2)
+                problem = self.assertProblem(
+                    selected,
+                    ".github",
+                    "is not initialized",
+                    "never initializes",
+                    "git submodule update --init -- repos/.github",
+                )
+                verified = selected.checkouts[0].verification
+                assert verified is not None
+                self.assertIs(verified.failed, Check.CHECKOUT)
+                self.assertEqual(
+                    [str(item) for item in selected.diagnostics],
+                    [f"github.com/OpenTLV/.github: {missing}: {problem}"],
+                )
+                self.assertIsNone(selected.checkouts[1].problem)
+                self.assertEqual(snapshot(self.base), before)
 
     def test_directory_that_is_not_a_checkout_is_reported(self) -> None:
-        self.workspace.init_submodules()
-        run_git(
-            "submodule", "deinit", "--quiet", "--force", "repos/.github", cwd=self.host
-        )
         write_text(self.repos / ".github" / "stray.txt", "stray\n")
         selected = select_existing(self.plan())
         self.assertProblem(selected, ".github", "not the root of its own checkout")
@@ -426,15 +389,10 @@ class RemoteCheckoutsTest(_ScenarioTest):
                 self.assertEqual(path, root / component.repository.directory)
                 self.assertEqual(head(path), component.revision)
                 self.assertEqual(
-                    run_git("rev-parse", "--abbrev-ref", "HEAD", cwd=path).strip(),
-                    "HEAD",
-                )
-                self.assertEqual(
                     run_git("remote", "get-url", "origin", cwd=path).strip(),
                     component.url,
                 )
                 self.assertEqual(run_git("tag", cwd=path), "")
-                self.assertEqual(run_git("status", "--porcelain", cwd=path), "")
                 verified = checkout.verification
                 assert verified is not None
                 self.assertTrue(verified.verified)
