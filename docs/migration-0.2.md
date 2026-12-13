@@ -78,8 +78,12 @@ Update scripts, aliases, and CI configuration that call the 0.1 commands:
   `scripts/check_integration.py`, `scripts/run_core_smoke.py`, and the
   `core-smoke` input of the Full integration workflow.
 - The existing scenario uses only initialized submodules and never
-  initializes or changes one. Run `git submodule update --init` first, or
-  use the remote scenario.
+  initializes or changes one. Initialize them first as
+  [set up the submodules](development.md#set-up-the-submodules)
+  describes: all of them only in a fresh clone, and later each missing
+  one by its path. Move initialized submodules to new pins only as
+  [synchronize the pins](development.md#synchronize-the-pins) describes.
+  The remote scenario needs no initialized submodules.
 - Tools that read the 0.2 reports reject reports of schema version `1`.
   Verify 0.1 evidence with the tools of the `v0.1.0` tag.
 - Automation that downloads a source archive of the repository gets no
