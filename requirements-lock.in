@@ -3,4 +3,4 @@
 
 # Lock generator pin. Regenerate requirements-lock.txt after edits; see
 # docs/tooling.md.
-uv==0.13.10
+uv==0.14.0
